@@ -43,6 +43,7 @@ export interface GameSettings {
   graphicsQuality: GraphicsQuality;
   screenShake: boolean;
   weatherMode: 'auto' | WeatherMode;
+  timeMode: 'auto' | TimeOfDay;
 }
 
 export interface DogCosmetics {

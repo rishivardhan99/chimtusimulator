@@ -12,6 +12,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   graphicsQuality: 'medium',
   screenShake: true,
   weatherMode: 'auto',
+  timeMode: 'auto',
 };
 
 export function createInitialMissions(): Record<string, MissionProgress> {

@@ -37,9 +37,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   packCount,
   followingCount,
 }) => {
-  const [knob, setKnob] = useState({ x: 0, y: 0, sprinting: false });
+  const [isSprinting, setIsSprinting] = useState(false);
   const [emoteMenuOpen, setEmoteMenuOpen] = useState(false);
 
+  const knobRef = useRef<HTMLDivElement | null>(null);
+  const sprintRef = useRef(false);
   const joyTouchId = useRef<number | null>(null);
   const joyCenter = useRef({ x: 0, y: 0 });
   const lookTouchId = useRef<number | null>(null);
@@ -76,6 +78,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     joyTouchId.current = t.identifier;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     joyCenter.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    if (knobRef.current) knobRef.current.style.transition = 'none';
   };
 
   const handleJoyMove = (e: React.TouchEvent) => {
@@ -91,7 +94,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         const nx = dist > 0.1 ? (dx / dist) * (clamped / maxR) : 0;
         const ny = dist > 0.1 ? (dy / dist) * (clamped / maxR) : 0;
         const sprinting = dist > maxR * 0.84;
-        setKnob({ x: nx * maxR, y: ny * maxR, sprinting });
+        // Direct DOM update avoids 120Hz React re-renders during touch drag!
+        if (knobRef.current) {
+          knobRef.current.style.transform = `translate3d(${(nx * maxR).toFixed(1)}px, ${(ny * maxR).toFixed(1)}px, 0)`;
+        }
+        if (sprintRef.current !== sprinting) {
+          sprintRef.current = sprinting;
+          setIsSprinting(sprinting);
+        }
         onMove(nx, ny, sprinting);
       }
     }
@@ -99,7 +109,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
 
   const handleJoyEnd = () => {
     joyTouchId.current = null;
-    setKnob({ x: 0, y: 0, sprinting: false });
+    if (knobRef.current) {
+      knobRef.current.style.transition = 'transform 0.12s ease';
+      knobRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+    if (sprintRef.current) {
+      sprintRef.current = false;
+      setIsSprinting(false);
+    }
     onMove(0, 0, false);
   };
 
@@ -114,7 +131,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
       if (t.identifier === lookTouchId.current) {
-        onLook((t.clientX - lastLook.current.x) * 1.45, (t.clientY - lastLook.current.y) * 1.45);
+        onLook((t.clientX - lastLook.current.x) * 1.65, (t.clientY - lastLook.current.y) * 1.65);
         lastLook.current = { x: t.clientX, y: t.clientY };
       }
     }
@@ -190,8 +207,8 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           height: 114,
           borderRadius: '50%',
           background: 'rgba(255, 246, 227, 0.24)',
-          border: `2.5px solid ${knob.sprinting ? '#ffc82c' : 'rgba(255, 246, 227, 0.55)'}`,
-          boxShadow: knob.sprinting ? '0 0 18px rgba(255, 200, 44, 0.55)' : '0 4px 16px rgba(0,0,0,0.28)',
+          border: `2.5px solid ${isSprinting ? '#ffc82c' : 'rgba(255, 246, 227, 0.55)'}`,
+          boxShadow: isSprinting ? '0 0 18px rgba(255, 200, 44, 0.55)' : '0 4px 16px rgba(0,0,0,0.28)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -200,18 +217,18 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         }}
       >
         <div
+          ref={knobRef}
           style={{
             width: 48,
             height: 48,
             borderRadius: '50%',
-            background: knob.sprinting ? '#ff9800' : '#ffc82c',
+            background: isSprinting ? '#ff9800' : '#ffc82c',
             border: '2.5px solid #231712',
             boxShadow: '0 3px 8px rgba(0,0,0,0.35)',
-            transform: `translate(${knob.x}px, ${knob.y}px)`,
-            transition: joyTouchId.current === null ? 'transform 0.12s ease' : 'none',
+            transform: 'translate3d(0px, 0px, 0)',
           }}
         />
-        {knob.sprinting && (
+        {isSprinting && (
           <span
             style={{
               position: 'absolute',

@@ -1,6 +1,6 @@
 import { Trash2, X } from 'lucide-react';
 import React, { useState } from 'react';
-import { GameSettings, GraphicsQuality, WeatherMode } from '../../types/game';
+import { GameSettings, GraphicsQuality, TimeOfDay, WeatherMode } from '../../types/game';
 
 interface SettingsModalProps {
   settings: GameSettings;
@@ -88,6 +88,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   style={{ padding: '8px', textTransform: 'capitalize', fontSize: 13 }}
                 >
                   {q}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 800, marginBottom: 6 }}>Day &amp; Night Time</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 6 }}>
+              {(['auto', 'morning', 'afternoon', 'evening', 'night'] as ('auto' | TimeOfDay)[]).map((t) => (
+                <button
+                  key={t}
+                  className={settings.timeMode === t ? 'btn-primary' : 'btn-secondary'}
+                  onClick={() => update('timeMode', t)}
+                  style={{ padding: '7px 4px', textTransform: 'capitalize', fontSize: 11.5 }}
+                >
+                  {t === 'afternoon' ? 'Noon' : t}
                 </button>
               ))}
             </div>

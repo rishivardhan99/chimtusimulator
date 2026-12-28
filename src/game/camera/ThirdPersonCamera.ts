@@ -14,6 +14,10 @@ export class ThirdPersonCamera {
   private cutCamPos = new THREE.Vector3();
   private cutLookAt = new THREE.Vector3();
   private isCutscene = false;
+  private _focus = new THREE.Vector3();
+  private _desired = new THREE.Vector3();
+  private _dir = new THREE.Vector3();
+  private _menuDesired = new THREE.Vector3();
 
   public triggerShake(strength: number, duration = 0.25): void {
     this.shakeStrength = Math.max(this.shakeStrength, strength);
@@ -56,7 +60,8 @@ export class ThirdPersonCamera {
     const cx = target.x + Math.sin(this.menuAngle) * radius;
     const cz = target.z + Math.cos(this.menuAngle) * radius;
     const cy = target.y + 1.2 + Math.sin(this.menuAngle * 0.7) * 0.12;
-    camera.position.lerp(new THREE.Vector3(cx, cy, cz), 1 - Math.exp(-dt * 4));
+    this._menuDesired.set(cx, cy, cz);
+    camera.position.lerp(this._menuDesired, 1 - Math.exp(-dt * 4));
     camera.lookAt(target.x, target.y + 0.45, target.z);
   }
 
@@ -86,17 +91,17 @@ export class ThirdPersonCamera {
       camera.updateProjectionMatrix();
     }
 
-    const focus = new THREE.Vector3(targetPos.x, targetPos.y + 0.78, targetPos.z);
+    const focus = this._focus.set(targetPos.x, targetPos.y + 0.78, targetPos.z);
     const horiz = Math.cos(this.pitch) * this.distance;
     const vert = Math.sin(this.pitch) * this.distance;
 
-    const desired = new THREE.Vector3(
+    const desired = this._desired.set(
       focus.x + Math.sin(this.yaw) * horiz,
       Math.max(0.45, focus.y + vert),
       focus.z + Math.cos(this.yaw) * horiz
     );
 
-    const dir = desired.clone().sub(focus);
+    const dir = this._dir.copy(desired).sub(focus);
     const len = dir.length();
     if (len > 0.01) {
       dir.normalize();

@@ -524,28 +524,48 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private lastBeaconMissionId: string | null | undefined = undefined;
+  private isMobilePerf = false;
+
   private syncMissionBeacon(): void {
+    if (this.lastBeaconMissionId === this.save.activeMissionId) return;
+    this.lastBeaconMissionId = this.save.activeMissionId;
     const active = MISSIONS.find((m) => m.id === this.save.activeMissionId);
     this.interactions?.setMissionBeacon(active?.markerPos);
   }
 
   private applyGraphicsQuality(q: GameSettings['graphicsQuality']): void {
     if (!this.renderer) return;
-    const isMobile = window.innerWidth < 800;
+    const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const isMobile =
+      touch &&
+      (Math.min(window.innerWidth, window.innerHeight) <= 760 ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
+    this.isMobilePerf = isMobile;
+
     if (q === 'low') {
-      this.renderer.setPixelRatio(1);
+      this.renderer.setPixelRatio(isMobile ? 0.88 : 1);
       this.renderer.shadowMap.enabled = false;
       this.sunLight.castShadow = false;
     } else if (q === 'medium') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.25 : 1.5));
-      this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFShadowMap;
-      this.sunLight.castShadow = true;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.05 : 1.5));
+      // On mobile GPUs, use crisp ground contact shadows in Medium so frame rate stays silky 50-60 FPS
+      this.renderer.shadowMap.enabled = !isMobile;
+      if (!isMobile) {
+        this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      }
+      this.sunLight.castShadow = !isMobile;
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2.0));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.25 : 2.0));
       this.renderer.shadowMap.enabled = true;
       this.renderer.shadowMap.type = THREE.PCFShadowMap;
       this.sunLight.castShadow = true;
+      const targetRes = isMobile ? 512 : 1024;
+      if (this.sunLight.shadow.mapSize.x !== targetRes) {
+        this.sunLight.shadow.mapSize.set(targetRes, targetRes);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
     }
   }
 
@@ -609,7 +629,15 @@ export class GameEngine {
     if (this.mode === 'menu') {
       this.chintu.updateMenu(dt);
       this.camRig.updateMenuOrbit(this.camera, this.chintu.position, dt);
-      this.world.update(dt * 0.4, this.chintu.position, this.settings.weatherMode, () => {}, () => {});
+      this.world.update(
+        dt * 0.4,
+        this.chintu.position,
+        this.settings.weatherMode,
+        () => {},
+        () => {},
+        null,
+        this.settings.timeMode
+      );
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -628,7 +656,8 @@ export class GameEngine {
           this.settings.weatherMode,
           () => {},
           () => {},
-          this.npcs.getActiveCowRoadPos()
+          this.npcs.getActiveCowRoadPos(),
+          this.settings.timeMode
         );
         this.camRig.updateStoryShot(this.camera, this.storyScene.camPos, this.storyScene.lookAt, dt);
         this.renderer.render(this.scene, this.camera);
@@ -835,7 +864,8 @@ export class GameEngine {
           if (ko) this.triggerKnockout();
         }
       },
-      this.npcs.getActiveCowRoadPos()
+      this.npcs.getActiveCowRoadPos(),
+      this.settings.timeMode
     );
 
     if (this.autoHonkBubble) {
@@ -857,11 +887,11 @@ export class GameEngine {
     );
 
     this.renderer.render(this.scene, this.camera);
-    this.syncMissionBeacon();
 
     this.hudTimer += dt;
-    if (this.hudTimer >= 0.1) {
+    if (this.hudTimer >= (this.isMobilePerf ? 0.14 : 0.1)) {
       this.hudTimer = 0;
+      this.syncMissionBeacon();
       this.emitHud();
     }
 

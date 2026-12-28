@@ -68,6 +68,15 @@ export class ChintupuramWorld {
   public weather: WeatherMode = 'sunny';
   private weatherTimer = 60;
 
+  private _topCol = new THREE.Color('#368ad2');
+  private _horCol = new THREE.Color('#b8e2fc');
+  private _sunCol = new THREE.Color('#fff5e0');
+  private _tgtTop = new THREE.Color('#368ad2');
+  private _tgtHor = new THREE.Color('#b8e2fc');
+  private _tgtSun = new THREE.Color('#fff5e0');
+  private _monsoonTop = new THREE.Color('#4a5c6d');
+  private _monsoonHor = new THREE.Color('#778899');
+
   constructor(
     scene: THREE.Scene,
     assets: AssetManager,
@@ -1164,51 +1173,82 @@ export class ChintupuramWorld {
     weatherPref: 'auto' | WeatherMode,
     onAutoHonk: (vehicleWorldPos: THREE.Vector3) => void,
     onVehicleBump: (vehiclePos: THREE.Vector3) => void,
-    roadObstaclePos: THREE.Vector3 | null = null
+    roadObstaclePos: THREE.Vector3 | null = null,
+    timePref: 'auto' | TimeOfDay = 'auto'
   ): void {
-    this.timeCycle = (this.timeCycle + dt * 0.004) % 1;
+    // Relaxed day-night pace (~20 min full cycle in Auto) or smooth glide to chosen Day/Night preset
+    if (timePref === 'auto') {
+      this.timeCycle = (this.timeCycle + dt * 0.00085) % 1;
+    } else {
+      const targetCycle =
+        timePref === 'morning'
+          ? 0.14
+          : timePref === 'afternoon'
+          ? 0.34
+          : timePref === 'evening'
+          ? 0.54
+          : 0.78;
+      let diff = targetCycle - this.timeCycle;
+      if (diff > 0.5) diff -= 1;
+      if (diff < -0.5) diff += 1;
+      this.timeCycle = (this.timeCycle + diff * Math.min(1, dt * 3.5) + 1) % 1;
+    }
+
     const angle = this.timeCycle * Math.PI * 2;
     const sunY = Math.sin(angle);
     this.sunLight.position.set(Math.cos(angle) * 48, Math.max(8, sunY * 50 + 18), 26);
 
-    const topCol = new THREE.Color();
-    const horCol = new THREE.Color();
-    if (sunY > 0.35) {
+    let tgtSunInt = 1.5;
+    let tgtHemiInt = 0.88;
+    if (timePref !== 'auto') {
+      this.timeOfDay = timePref;
+    } else if (sunY > 0.35) {
       this.timeOfDay = this.timeCycle < 0.25 ? 'morning' : 'afternoon';
-      topCol.set('#368ad2');
-      horCol.set('#b8e2fc');
-      this.sunLight.intensity = 1.5;
-      this.sunLight.color.set('#fff5e0');
-      this.hemiLight.intensity = 0.88;
     } else if (sunY > -0.15) {
       this.timeOfDay = 'evening';
-      topCol.set('#5e4b8b');
-      horCol.set('#f4a261');
-      this.sunLight.intensity = 1.0;
-      this.sunLight.color.set('#ffb26b');
-      this.hemiLight.intensity = 0.68;
     } else {
       this.timeOfDay = 'night';
-      topCol.set('#0f172a');
-      horCol.set('#263654');
-      this.sunLight.intensity = 0.42;
-      this.sunLight.color.set('#9ab3e6');
-      this.hemiLight.intensity = 0.46;
+    }
+
+    if (this.timeOfDay === 'morning') {
+      this._tgtTop.set('#4c9be8');
+      this._tgtHor.set('#ffe2b8');
+      this._tgtSun.set('#ffeed1');
+      tgtSunInt = 1.38;
+      tgtHemiInt = 0.86;
+    } else if (this.timeOfDay === 'afternoon') {
+      this._tgtTop.set('#368ad2');
+      this._tgtHor.set('#b8e2fc');
+      this._tgtSun.set('#fff5e0');
+      tgtSunInt = 1.5;
+      tgtHemiInt = 0.9;
+    } else if (this.timeOfDay === 'evening') {
+      this._tgtTop.set('#5e4b8b');
+      this._tgtHor.set('#f4a261');
+      this._tgtSun.set('#ffb26b');
+      tgtSunInt = 1.05;
+      tgtHemiInt = 0.7;
+    } else {
+      this._tgtTop.set('#14213d');
+      this._tgtHor.set('#30476e');
+      this._tgtSun.set('#9ab3e6');
+      tgtSunInt = 0.5;
+      tgtHemiInt = 0.56;
     }
 
     if (weatherPref === 'auto') {
       this.weatherTimer -= dt;
       if (this.weatherTimer <= 0) {
         this.weather = this.weather === 'sunny' ? 'monsoon' : 'sunny';
-        this.weatherTimer = this.weather === 'monsoon' ? 25 : 65;
+        this.weatherTimer = this.weather === 'monsoon' ? 25 : 85;
       }
     } else {
       this.weather = weatherPref;
     }
 
     if (this.weather === 'monsoon') {
-      topCol.lerp(new THREE.Color('#4a5c6d'), 0.65);
-      horCol.lerp(new THREE.Color('#778899'), 0.65);
+      this._tgtTop.lerp(this._monsoonTop, 0.65);
+      this._tgtHor.lerp(this._monsoonHor, 0.65);
       this.groundMat.roughness = 0.32;
       this.roadMat.roughness = 0.22;
       this.audio.setRainLevel(1);
@@ -1218,15 +1258,25 @@ export class ChintupuramWorld {
       this.audio.setRainLevel(0);
     }
 
-    this.skyMat.uniforms.topColor.value.copy(topCol);
-    this.skyMat.uniforms.horizonColor.value.copy(horCol);
+    const skyBlend = Math.min(1, dt * 2.2);
+    this._topCol.lerp(this._tgtTop, skyBlend);
+    this._horCol.lerp(this._tgtHor, skyBlend);
+    this._sunCol.lerp(this._tgtSun, skyBlend);
+    this.sunLight.color.copy(this._sunCol);
+    this.sunLight.intensity += (tgtSunInt - this.sunLight.intensity) * skyBlend;
+    this.hemiLight.intensity += (tgtHemiInt - this.hemiLight.intensity) * skyBlend;
+
+    this.skyMat.uniforms.topColor.value.copy(this._topCol);
+    this.skyMat.uniforms.horizonColor.value.copy(this._horCol);
     if (this.scene.fog && this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.color.copy(horCol);
+      this.scene.fog.color.copy(this._horCol);
     }
 
     const lampGlow = this.timeOfDay === 'night' ? 2.4 : this.timeOfDay === 'evening' ? 1.1 : 0;
     for (const pl of this.streetLights) {
-      pl.intensity = lampGlow;
+      if (Math.abs(pl.intensity - lampGlow) > 0.01) {
+        pl.intensity += (lampGlow - pl.intensity) * skyBlend;
+      }
     }
 
     // Smoke puffs rising from Chai Kettle & Chicken Tandoor

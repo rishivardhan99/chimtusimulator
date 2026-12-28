@@ -1,0 +1,145 @@
+@import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito:wght@500;600;700;800&display=swap');
+
+:root {
+  --cream: #fff6e3;
+  --cream-soft: #f7ead1;
+  --turmeric: #f2a900;
+  --turmeric-bright: #ffc82c;
+  --leaf: #2e7d32;
+  --leaf-bright: #43a047;
+  --terracotta: #d84315;
+  --chai-brown: #3e2723;
+  --ink-dark: #231712;
+  --ink-muted: #6d4c41;
+  --panel-bg: rgba(255, 246, 227, 0.92);
+  --panel-border: rgba(62, 39, 35, 0.22);
+  --shadow-warm: 0 12px 32px rgba(35, 23, 18, 0.28);
+  --font-display: 'Baloo 2', 'Trebuchet MS', 'Segoe UI', sans-serif;
+  --font-body: 'Nunito', 'Segoe UI', system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: #1d140f;
+  font-family: var(--font-body);
+  color: var(--ink-dark);
+  touch-action: none;
+}
+
+button {
+  font-family: var(--font-body);
+  cursor: pointer;
+}
+
+.chintu-canvas-host {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+.ui-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.ui-interactive {
+  pointer-events: auto;
+}
+
+.display-font {
+  font-family: var(--font-display);
+}
+
+.warm-card {
+  background: var(--panel-bg);
+  border: 2px solid var(--panel-border);
+  border-radius: 18px;
+  box-shadow: var(--shadow-warm);
+  backdrop-filter: blur(8px);
+}
+
+.btn-primary {
+  background: linear-gradient(180deg, var(--turmeric-bright), var(--turmeric));
+  color: var(--ink-dark);
+  border: 2.5px solid var(--chai-brown);
+  border-radius: 14px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  box-shadow: 0 4px 0 var(--chai-brown);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+}
+
+.btn-primary:hover {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+  box-shadow: 0 5px 0 var(--chai-brown);
+}
+
+.btn-primary:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--chai-brown);
+}
+
+.btn-secondary {
+  background: var(--cream);
+  color: var(--chai-brown);
+  border: 2px solid var(--chai-brown);
+  border-radius: 12px;
+  font-weight: 800;
+  box-shadow: 0 3px 0 rgba(62, 39, 35, 0.35);
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.btn-secondary:hover {
+  background: #fffdf8;
+  transform: translateY(-1px);
+}
+
+.btn-secondary:active {
+  transform: translateY(2px);
+}
+
+@keyframes popIn {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.pop-in {
+  animation: popIn 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.1) forwards;
+}
+
+@keyframes wantedBlink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.wanted-blinking {
+  animation: wantedBlink 0.65s ease-in-out infinite;
+}

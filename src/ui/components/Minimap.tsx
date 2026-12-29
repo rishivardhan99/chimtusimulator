@@ -100,13 +100,17 @@ export const Minimap: React.FC<MinimapProps> = ({
         ctx.fillStyle = '#ff3d3d';
         ctx.arc(drawX, drawY, 4.5, 0, Math.PI * 2);
         ctx.fill();
-      } else if (b.kind === 'mate') {
-        ctx.fillStyle = '#ff4081';
-        ctx.arc(drawX, drawY, 4.5, 0, Math.PI * 2);
+      } else if (b.kind === 'friend') {
+        ctx.fillStyle = '#00e676';
+        ctx.arc(drawX, drawY, 4.2, 0, Math.PI * 2);
         ctx.fill();
-      } else if (b.kind === 'biker') {
+      } else if (b.kind === 'dog') {
+        ctx.fillStyle = '#f5a623';
+        ctx.arc(drawX, drawY, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === 'activity') {
         ctx.fillStyle = '#29b6f6';
-        ctx.arc(drawX, drawY, 3.8, 0, Math.PI * 2);
+        ctx.arc(drawX, drawY, 5.2, 0, Math.PI * 2);
         ctx.fill();
       } else if (b.kind === 'trash' && dist < maxR) {
         ctx.fillStyle = '#9ccc65';

@@ -6,19 +6,19 @@ export const ControlsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
     ['W / A / S / D', 'Run & Trot in camera direction'],
     ['Mouse Move / Click', 'Free 3D Camera Steering & 360° Look'],
     ['Mouse Wheel', 'Zoom 3D Camera In & Out'],
-    ['Left-Click or F', 'Bark! (Scares cats, pigeons, bikers & woos mates)'],
-    ['Right-Click or V', 'Ankle Bite / Lunge (stuns humans & fights Gang Wars!)'],
-    ['Shift', 'Zoomies Sprint (chase bikers & escape chases!)'],
-    ['Space', 'Jump over obstacles & buckets'],
-    ['E', 'Steal / Raid Trash / Connect Dog / Mate / Eat / Dig / Drink'],
-    ['X', 'Drop carried food (gift dogs!), slipper, or ball'],
-    ['T', 'Mark Territory on lampposts, trees & scooters'],
-    ['Q', 'Sniff! (Reveals glowing food & trash loot rings)'],
-    ['C', 'Toggle Sneak (quietly steal past Babu & Ramu)'],
-    ['R', 'Howl! (Rally pack dogs & wake sleepers)'],
-    ['U', 'Unfollow / Recall Pack Dogs (keep allies out of your way!)'],
-    ['Tab / 1–6', 'Quick Action Drawer & Dog Tricks (Beg, Nap, Roll, Scratch, Shake, Dig)'],
-    ['Esc', 'Pause & Settings'],
+    ['Left-Click or F', 'Bark! (Scares pigeons, starts Gully Race & jokes with NPCs)'],
+    ['Right-Click or V', 'Play Bow / Nudge (Befriend dogs, greet humans & knock balls!)'],
+    ['Shift', 'Zoomies Sprint (dash through park & escape chases!)'],
+    ['Space', 'Jump over agility hoops, buckets & kerbs'],
+    ['E', 'Steal / Raid Trash / Stash Slipper / Befriend Dog / Eat / Dig / Drink'],
+    ['X', 'Drop carried food, tiffin, market greens, slipper, or ball'],
+    ['T', 'Mark Territory on lampposts, trees & parked scooters'],
+    ['Q', 'Sniff! (Reveals glowing food, treasure mounds & hidden items)'],
+    ['C', 'Toggle Sneak (tip-toe quietly past Babu & Watchman Ramu)'],
+    ['R', 'Howl! (Rally pack dogs, wake sleepers & claim Celebration Podium)'],
+    ['U', 'Pack Follow / Stay (bring street dog friends or ask them to wait)'],
+    ['Tab / 1–8', 'Action Drawer & Tricks (1 Beg, 2 Nap, 3 Roll, 4 Scratch, 5 Shake, 6 Dig, 7 Sit, 8 Play)'],
+    ['Esc', 'Pause & Sound / World Settings'],
   ];
 
   return (
@@ -35,7 +35,7 @@ export const ControlsModal: React.FC<{ onClose: () => void }> = ({ onClose }) =>
         zIndex: 40,
       }}
     >
-      <div className="warm-card pop-in" style={{ width: '100%', maxWidth: 520, maxHeight: '90vh', overflowY: 'auto', padding: 22 }}>
+      <div className="warm-card pop-in" style={{ width: '100%', maxWidth: 530, maxHeight: '90vh', overflowY: 'auto', padding: 22 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <h2 className="display-font" style={{ margin: 0, fontSize: 26 }}>How to Be a Street Legend</h2>
           <button className="btn-secondary" onClick={onClose} style={{ padding: '6px 10px' }}>

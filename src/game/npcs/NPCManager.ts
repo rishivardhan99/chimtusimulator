@@ -1,27 +1,64 @@
 import * as THREE from 'three';
-import { SHOPKEEPER_LINES, STREET_SCENE_LINES } from '../../data/comedy';
-import { AreaId } from '../../types/game';
+import {
+  AUNTY_BANTER_PAIRS,
+  AUNTY_CUTE_LINE,
+  AUNTY_SLIPPER_LINE,
+  BABU_LINES,
+  BILLI_LINES,
+  LAKSHMI_LINES,
+  MUNNA_LINES,
+  PAVAN_LINES,
+  PEDESTRIAN_ANNOYED_LINES,
+  PEDESTRIAN_FRIENDLY_LINES,
+  PICKUP_QUIPS,
+  RAJU_LINES,
+  RAMU_LINES,
+  VENDOR_LINES,
+} from '../../data/comedy';
+import { AreaId, SpeechBubble, SubtitleCue } from '../../types/game';
 import { clamp, distXZ, lerpAngle, pickRandom } from '../../utils/math';
 import { AssetManager } from '../assets/AssetManager';
 import { AudioManager } from '../audio/AudioManager';
 import { WorldItem } from '../interactions/InteractionSystem';
-import { getWalkableSurfaceY } from '../world/ChintupuramWorld';
+import {
+  LAKSHMI_GATE_POS,
+  LAKSHMI_SNACK_TARGET,
+  PARKED_AUTO_POS,
+  PODIUM_POS,
+  RACE_CHECKPOINTS,
+  getWalkableSurfaceY,
+} from '../world/ChintupuramWorld';
 import { TextureFactory } from '../world/TextureFactory';
 
-export type HumanRole = 'babu' | 'raju' | 'watchman' | 'catcher' | 'child' | 'pedestrian';
-export type HumanTemperament = 'feeder' | 'grumpy' | 'kid' | 'enforcer';
+export type HumanRole =
+  | 'babu'
+  | 'raju'
+  | 'watchman'
+  | 'pavan'
+  | 'child'
+  | 'aunty'
+  | 'customer'
+  | 'vendor'
+  | 'helper'
+  | 'pedestrian';
+
+export type HumanTemperament = 'feeder' | 'grumpy' | 'kid' | 'enforcer' | 'gossip';
+
 export type HumanState =
   | 'idle'
-  | 'patrol'
-  | 'yield'
-  | 'flee'
-  | 'chase'
-  | 'beat'
-  | 'toss'
+  | 'walking'
+  | 'working'
+  | 'talking'
+  | 'curious'
   | 'startled'
-  | 'petting'
-  | 'stunned'
-  | 'returning';
+  | 'annoyed'
+  | 'suspicious'
+  | 'angry'
+  | 'chase'
+  | 'tired'
+  | 'friendly'
+  | 'recovering'
+  | 'celebrate';
 
 interface BoneRest {
   obj: THREE.Object3D;
@@ -40,51 +77,57 @@ interface HumanBones {
   torso?: BoneRest;
 }
 
+export interface HumanMemory {
+  metPlayer: boolean;
+  visits: number;
+  theftsWitnessed: number;
+  escapesCount: number;
+  timesFedPlayer: number;
+  lastPrankType: string | null;
+}
+
 export interface HumanNpc {
   id: string;
   name: string;
   role: HumanRole;
   temperament: HumanTemperament;
+  mood: 'calm' | 'happy' | 'irritated' | 'alarmed' | 'exhausted';
   voicePitch: number;
   mesh: THREE.Object3D;
   bones: HumanBones;
   position: THREE.Vector3;
   homePos: THREE.Vector3;
+  lookTarget: THREE.Vector3 | null;
+  distractTarget: THREE.Vector3 | null;
   knockVel: THREE.Vector2;
   waypoints: THREE.Vector3[];
   wpIndex: number;
   yaw: number;
   state: HumanState;
   stateTimer: number;
+  chaseTimer: number;
   chaseCooldown: number;
-  swatCooldown: number;
+  tagCooldown: number;
   biscuitCd: number;
   blockReactCd: number;
+  dialogueCd: number;
   barkAnnoyance: number;
   annoyDecay: number;
   droppedPanicLoot: boolean;
   animTime: number;
+  memory: HumanMemory;
+  partnerId?: string;
   speechText: string | null;
   speechTimer: number;
-  speechTone: 'angry' | 'friendly' | 'funny';
-}
-
-export interface CourtshipProgress {
-  giftDone: boolean;
-  courageDone: boolean;
-  trickDone: boolean;
+  speechTone: 'angry' | 'friendly' | 'funny' | 'curious';
 }
 
 export interface DogNpc {
   id: string;
   name: string;
-  gangId: 'park_crew' | 'alley_crew' | 'neutral';
-  isMateable: boolean;
-  inHeat: boolean;
-  isPuppy?: boolean;
+  personality: 'playful' | 'dramatic' | 'sleepy' | 'competitive' | 'chill';
   mesh: THREE.Object3D;
-  heatRing?: THREE.Mesh;
-  fightRing?: THREE.Mesh;
+  bandanaMesh?: THREE.Mesh;
   mixer: THREE.AnimationMixer | null;
   actions: Map<string, THREE.AnimationAction>;
   currentClip: string;
@@ -98,23 +141,18 @@ export interface DogNpc {
     | 'sleep'
     | 'yield_stop'
     | 'friend_follow'
+    | 'play'
     | 'steal_food'
-    | 'romance_dance'
-    | 'rival_challenge'
-    | 'retreat';
-  fightPhase: 'circle' | 'telegraph' | 'lunge';
-  fightTimer: number;
+    | 'race'
+    | 'celebrate';
+  raceCpIndex: number;
+  raceSpeed: number;
+  raceFinished: boolean;
   stateTimer: number;
-  attackCd: number;
   stopCd: number;
-  allyBiteCd: number;
-  rivalHp: number;
-  maxHp: number;
+  playCd: number;
   befriended: boolean;
   following: boolean;
-  affection: number;
-  courtship: CourtshipProgress;
-  mated: boolean;
   targetFood: WorldItem | null;
   speechText: string | null;
   speechTimer: number;
@@ -130,9 +168,11 @@ export interface CatNpc {
   homePos: THREE.Vector3;
   perchPos: THREE.Vector3;
   yaw: number;
-  state: 'wander' | 'flee' | 'perched';
+  state: 'wander' | 'flee' | 'perched' | 'steal_fish' | 'friendly_sit';
   stateTimer: number;
   chasedCounted: boolean;
+  roastCd: number;
+  targetPos: THREE.Vector3 | null;
   speechText: string | null;
   speechTimer: number;
 }
@@ -157,18 +197,22 @@ interface FloatingParticle {
 }
 
 export interface NpcEventCallbacks {
-  onChaseStarted: (npcId: string, role: HumanRole) => void;
-  onChaseEscaped: (npcId: string, role: HumanRole) => void;
-  onPlayerSwatted: (damage: number, fromPos: THREE.Vector3, attackerName: string) => void;
-  onThrowBiscuit: (fromPos: THREE.Vector3) => void;
-  onPanicLootDrop: (pos: THREE.Vector3) => void;
+  onChaseStarted: (npcId: string, npcName: string, role: HumanRole) => void;
+  onChaseEscaped: (npcId: string, npcName: string, role: HumanRole) => void;
+  onChaseCaught: (npcId: string, npcName: string, fromPos: THREE.Vector3) => void;
+  onThrowBiscuit: (fromPos: THREE.Vector3, area: AreaId) => void;
+  onDropItem: (kind: 'biscuit' | 'slipper' | 'chicken' | 'bone', pos: THREE.Vector3) => void;
   onBallReturnedToMunna: () => void;
-  onCatChased: (catId: string) => void;
+  onCatInteraction: (catId: string, kind: 'chased' | 'calm_sit' | 'fish_stolen') => void;
   onDogBefriended: (dogId: string, dogName: string) => void;
-  onGangRivalDefeated: (dogName: string, pos: THREE.Vector3) => void;
   onDogStoleFood: (dogName: string, itemLabel: string) => void;
-  onCourtshipStep: (mateName: string, stepText: string) => void;
-  onRomanceComplete: (mateName: string) => void;
+  onDogPlayInteraction: (dogName: string) => void;
+  onRivalRaceFinish: (dogName: string) => void;
+  onSubtitleCue: (cue: SubtitleCue, duration?: number) => void;
+  onWatchmanDistracted: () => void;
+  onCowMovedCalmly: () => void;
+  onBabuSuspicionChanged: (suspicion: number) => void;
+  onRajuFriendshipChanged: (level: number) => void;
 }
 
 export class NPCManager {
@@ -183,11 +227,14 @@ export class NPCManager {
     idleAction: THREE.AnimationAction | null;
     pos: THREE.Vector3;
     homePos: THREE.Vector3;
+    gatePos: THREE.Vector3;
     roadPos: THREE.Vector3;
-    state: 'graze' | 'roadblock' | 'return';
+    snackPos: THREE.Vector3;
+    state: 'graze' | 'gate_block' | 'roadblock' | 'move_to_snack' | 'return';
     stateTimer: number;
     yaw: number;
     mooCd: number;
+    dialogueCd: number;
     speechText: string | null;
     speechTimer: number;
   } | null = null;
@@ -200,6 +247,8 @@ export class NPCManager {
   private callbacks: NpcEventCallbacks;
   private qTmp = new THREE.Quaternion();
   private eTmp = new THREE.Euler();
+  private banterTimer = 8;
+  private raceActive = false;
 
   constructor(
     scene: THREE.Scene,
@@ -223,8 +272,12 @@ export class NPCManager {
     parent.add(m);
   }
 
-  public async populate(hasPuppyAlready: boolean): Promise<void> {
-    // 1. Human NPCs (10 lively Chintupuram locals + Municipal Dog Catcher!)
+  public async populate(worldFlags?: {
+    rajuFriendship?: number;
+    babuSuspicion?: number;
+    ramuPatience?: number;
+  }): Promise<void> {
+    // 1. Key Named Humans + Neighbourhood Cast
     await this.spawnHuman({
       id: 'babu',
       name: 'Babu Bhai',
@@ -235,7 +288,19 @@ export class NPCManager {
       height: 1.72,
       home: new THREE.Vector3(16, 0, -11.4),
       waypoints: [new THREE.Vector3(14.8, 0, -11.4), new THREE.Vector3(17.5, 0, -11.4)],
-      hasStick: true,
+      initialThefts: worldFlags?.babuSuspicion ?? 0,
+    });
+
+    await this.spawnHuman({
+      id: 'babu_helper',
+      name: 'Srinu (Helper)',
+      role: 'helper',
+      temperament: 'feeder',
+      voicePitch: 1.05,
+      model: '/assets/models/characters/Man_Worker.glb',
+      height: 1.64,
+      home: new THREE.Vector3(19.2, 0, -13.5),
+      waypoints: [new THREE.Vector3(19.2, 0, -13.5), new THREE.Vector3(18.6, 0, -15.2)],
     });
 
     await this.spawnHuman({
@@ -248,6 +313,20 @@ export class NPCManager {
       height: 1.7,
       home: new THREE.Vector3(-9, 0, -11.4),
       waypoints: [new THREE.Vector3(-10.2, 0, -11.4), new THREE.Vector3(-7.8, 0, -11.4)],
+      initialFriend: worldFlags?.rajuFriendship ?? 0,
+    });
+
+    await this.spawnHuman({
+      id: 'chai_cust_1',
+      name: 'Gopal (Tea Regular)',
+      role: 'customer',
+      temperament: 'gossip',
+      voicePitch: 0.92,
+      model: '/assets/models/characters/Man_Casual2.glb',
+      height: 1.71,
+      home: new THREE.Vector3(-12.2, 0, -10.4),
+      waypoints: [new THREE.Vector3(-12.2, 0, -10.4)],
+      partnerId: 'raju',
     });
 
     await this.spawnHuman({
@@ -258,27 +337,28 @@ export class NPCManager {
       voicePitch: 0.82,
       model: '/assets/models/characters/Man_Watchman.glb',
       height: 1.78,
-      home: new THREE.Vector3(-18, 0, 12.6),
+      home: new THREE.Vector3(-21, 0, 16),
       waypoints: [
-        new THREE.Vector3(-14, 0, 12.6),
-        new THREE.Vector3(-27, 0, 12.6),
-        new THREE.Vector3(-26, 0, 18.5),
-        new THREE.Vector3(-17, 0, 18.5),
+        new THREE.Vector3(-15, 0, 13.5),
+        new THREE.Vector3(-27, 0, 13.5),
+        new THREE.Vector3(-26, 0, 19.5),
+        new THREE.Vector3(-18, 0, 19.5),
       ],
-      hasStick: true,
     });
 
     await this.spawnHuman({
-      id: 'vikram',
-      name: 'Dog Catcher Vikram',
-      role: 'catcher',
-      temperament: 'enforcer',
-      voicePitch: 0.78,
-      model: '/assets/models/characters/Man_Watchman.glb',
-      height: 1.8,
-      home: new THREE.Vector3(34, 0, -8.5),
-      waypoints: [new THREE.Vector3(34, 0, -8.5), new THREE.Vector3(38, 0, -8.5)],
-      hasStick: true,
+      id: 'pavan',
+      name: 'Auto Pavan',
+      role: 'pavan',
+      temperament: 'feeder',
+      voicePitch: 0.94,
+      model: '/assets/models/characters/Man_Casual.glb',
+      height: 1.71,
+      home: new THREE.Vector3(PARKED_AUTO_POS.x - 1.9, 0, PARKED_AUTO_POS.z - 0.5),
+      waypoints: [
+        new THREE.Vector3(PARKED_AUTO_POS.x - 1.9, 0, PARKED_AUTO_POS.z - 0.5),
+        new THREE.Vector3(PARKED_AUTO_POS.x - 0.5, 0, PARKED_AUTO_POS.z - 1.3),
+      ],
     });
 
     await this.spawnHuman({
@@ -289,33 +369,71 @@ export class NPCManager {
       voicePitch: 1.38,
       model: '/assets/models/characters/Man_Casual.glb',
       height: 1.24,
-      home: new THREE.Vector3(-24, 0, -21),
+      home: new THREE.Vector3(-22.5, 0, -16.5),
       waypoints: [
-        new THREE.Vector3(-24, 0, -21),
-        new THREE.Vector3(-28, 0, -22),
-        new THREE.Vector3(-26, 0, -17),
+        new THREE.Vector3(-22.5, 0, -16.5),
+        new THREE.Vector3(-26.5, 0, -18.5),
+        new THREE.Vector3(-24.5, 0, -14.2),
       ],
     });
 
     await this.spawnHuman({
-      id: 'ped_1',
-      name: 'Lakshmi Aunty',
+      id: 'aunty_rama',
+      name: 'Rama Aunty',
+      role: 'aunty',
+      temperament: 'gossip',
+      voicePitch: 1.24,
+      model: '/assets/models/characters/Woman_Casual.glb',
+      height: 1.63,
+      home: new THREE.Vector3(-20.2, 0, 19.0),
+      waypoints: [new THREE.Vector3(-20.2, 0, 19.0)],
+      partnerId: 'aunty_kamala',
+    });
+
+    await this.spawnHuman({
+      id: 'aunty_kamala',
+      name: 'Kamala Aunty',
+      role: 'aunty',
+      temperament: 'gossip',
+      voicePitch: 1.18,
+      model: '/assets/models/characters/Woman_Formal.glb',
+      height: 1.64,
+      home: new THREE.Vector3(-21.9, 0, 19.0),
+      waypoints: [new THREE.Vector3(-21.9, 0, 19.0)],
+      partnerId: 'aunty_rama',
+    });
+
+    await this.spawnHuman({
+      id: 'vendor_subbu',
+      name: 'Sabzi Subbarao',
+      role: 'vendor',
+      temperament: 'grumpy',
+      voicePitch: 0.9,
+      model: '/assets/models/characters/Man_Shopkeeper.glb',
+      height: 1.68,
+      home: new THREE.Vector3(17.5, 0, 15.6),
+      waypoints: [new THREE.Vector3(17.5, 0, 15.6), new THREE.Vector3(24.5, 0, 15.6)],
+    });
+
+    await this.spawnHuman({
+      id: 'ped_lakshmi_aunty',
+      name: 'Sita Aunty',
       role: 'pedestrian',
       temperament: 'feeder',
       voicePitch: 1.22,
       model: '/assets/models/characters/Woman_Casual.glb',
       height: 1.65,
-      home: new THREE.Vector3(14, 0, 12),
+      home: new THREE.Vector3(13, 0, 11.5),
       waypoints: [
-        new THREE.Vector3(14, 0, 12),
-        new THREE.Vector3(24, 0, 12),
+        new THREE.Vector3(13, 0, 11.5),
+        new THREE.Vector3(24, 0, 11.5),
         new THREE.Vector3(24, 0, 20),
-        new THREE.Vector3(14, 0, 20),
+        new THREE.Vector3(13, 0, 20),
       ],
     });
 
     await this.spawnHuman({
-      id: 'ped_2',
+      id: 'ped_suresh',
       name: 'Suresh Uncle',
       role: 'pedestrian',
       temperament: 'grumpy',
@@ -331,64 +449,19 @@ export class NPCManager {
       ],
     });
 
-    await this.spawnHuman({
-      id: 'ped_3',
-      name: 'Kavya Didi',
-      role: 'pedestrian',
-      temperament: 'grumpy',
-      voicePitch: 1.28,
-      model: '/assets/models/characters/Woman_Formal.glb',
-      height: 1.66,
-      home: new THREE.Vector3(-5, 0, -9.2),
-      waypoints: [
-        new THREE.Vector3(-5, 0, -9.2),
-        new THREE.Vector3(-15, 0, -10.5),
-        new THREE.Vector3(-15, 0, 7.2),
-      ],
-    });
+    // 2. Friendly Neighbourhood Street Dogs (Pack Allies & Race Buddies — No combat or breeding!)
+    await this.spawnDog('sheru', 'Sheru', 'competitive', '/assets/models/animals/Husky.glb', new THREE.Vector3(-25, 0, -16), 'roam', 0.88, '#c68a4d');
+    await this.spawnDog('bruno', 'Bruno', 'playful', '/assets/models/animals/Fox.glb', new THREE.Vector3(-31, 0, -19), 'roam', 0.96, '#5d4037');
+    await this.spawnDog('kaalu', 'Kaalu', 'dramatic', '/assets/models/animals/Fox.glb', new THREE.Vector3(21, 0, -15.5), 'roam', 0.82, '#3b3330');
+    await this.spawnDog('rocky', 'Rocky', 'competitive', '/assets/models/animals/Husky.glb', new THREE.Vector3(22, 0, 14), 'roam', 0.85, '#6d4c41');
+    await this.spawnDog('moti', 'Moti', 'sleepy', '/assets/models/animals/ShibaInu.glb', new THREE.Vector3(-19, 0, 17), 'sleep', 0.98, '#b57b45');
+    await this.spawnDog('pinky', 'Pinky', 'playful', '/assets/models/animals/ShibaInu.glb', new THREE.Vector3(-23, 0, -20), 'roam', 1.22, '#e8b478');
 
-    await this.spawnHuman({
-      id: 'ped_4',
-      name: 'Ramesh Uncle',
-      role: 'pedestrian',
-      temperament: 'feeder',
-      voicePitch: 0.92,
-      model: '/assets/models/characters/Man_Casual.glb',
-      height: 1.7,
-      home: new THREE.Vector3(-12.5, 0, -9.5),
-      waypoints: [new THREE.Vector3(-12.5, 0, -9.5), new THREE.Vector3(-7.5, 0, -9.5)],
-    });
+    // 3. Cats: Billi Rani (Mandiville / Park roving queen) & Ginger Paws (Park bench observer)
+    this.spawnCat('cat_billi', 'Billi Rani', new THREE.Vector3(-34, 0, -19.5), new THREE.Vector3(32.5, 1.4, 20.0));
+    this.spawnCat('cat_ginger', 'Ginger Paws', new THREE.Vector3(25, 0, 18), new THREE.Vector3(-33.88, 0.575, -22.0));
 
-    await this.spawnHuman({
-      id: 'ped_5',
-      name: 'Meena Aunty',
-      role: 'pedestrian',
-      temperament: 'grumpy',
-      voicePitch: 1.24,
-      model: '/assets/models/characters/Woman_Casual.glb',
-      height: 1.63,
-      home: new THREE.Vector3(-15, 0, 9.5),
-      waypoints: [new THREE.Vector3(-15, 0, 9.5), new THREE.Vector3(-24, 0, 9.5)],
-    });
-
-    // 2. Street Dogs: 2 Rival Street Gangs + Friendly Buddy + 2 Female Dogs in Heat!
-    await this.spawnDog('shiro', 'Shiro (Park Gang)', 'park_crew', '/assets/models/animals/Husky.glb', new THREE.Vector3(-16, 0, -18), 'roam', 0.86, false, false);
-    await this.spawnDog('bruno', 'Bruno (Park Gang)', 'park_crew', '/assets/models/animals/Fox.glb', new THREE.Vector3(-26, 0, -14), 'roam', 0.94, false, false, '#4e342e');
-    await this.spawnDog('kaalu', 'Kaalu (Alley Gang)', 'alley_crew', '/assets/models/animals/Fox.glb', new THREE.Vector3(21, 0, -16), 'roam', 0.78, false, false);
-    await this.spawnDog('rocky', 'Rocky (Alley Gang)', 'alley_crew', '/assets/models/animals/Husky.glb', new THREE.Vector3(23, 0, 14), 'roam', 0.82, false, false, '#6d4c41');
-    await this.spawnDog('moti', 'Moti (Buddy)', 'neutral', '/assets/models/animals/ShibaInu.glb', new THREE.Vector3(-19, 0, 16), 'sleep', 0.95, false, false, '#b57b45');
-    await this.spawnDog('rani', 'Rani', 'neutral', '/assets/models/animals/ShibaInu.glb', new THREE.Vector3(-21, 0, -16), 'roam', 1.25, true, true, '#e8b478');
-    await this.spawnDog('laila', 'Laila', 'neutral', '/assets/models/animals/ShibaInu.glb', new THREE.Vector3(18, 0, 18), 'roam', 1.3, true, true, '#f0d5a8');
-
-    if (hasPuppyAlready) {
-      await this.spawnPuppy(new THREE.Vector3(-5, 0, 9));
-    }
-
-    // 3. Cats (perched squarely on solid walls / benches: Mandi compound wall y=1.40, Park bench seat y=0.575)
-    this.spawnCat('cat_mandi', 'Billi Rani', new THREE.Vector3(25, 0, 18), new THREE.Vector3(32.5, 1.4, 20.0));
-    this.spawnCat('cat_park', 'Ginger Paws', new THREE.Vector3(-31.5, 0, -26.5), new THREE.Vector3(-33.88, 0.575, -22.0));
-
-    // 4. Street Cow (Lakshmi — stars in Sacred Cow Roadblock events!)
+    // 4. Lakshmi the Cow (Philosophical Meditation Queen)
     const cowAsset = await this.assets.instantiate('/assets/models/animals/Cow.glb', 1.42);
     cowAsset.scene.position.set(10.5, 0, 12.5);
     cowAsset.scene.rotation.y = -0.7;
@@ -401,8 +474,7 @@ export class NPCManager {
       cowMixer = new THREE.AnimationMixer(cowAsset.scene);
       const idleClip =
         cowAsset.animations.find((a) => a.name.includes('Eating')) ?? cowAsset.animations[0];
-      const walkClip =
-        cowAsset.animations.find((a) => a.name.includes('Walk')) ?? idleClip;
+      const walkClip = cowAsset.animations.find((a) => a.name.includes('Walk')) ?? idleClip;
       cowIdle = cowMixer.clipAction(idleClip);
       cowWalk = cowMixer.clipAction(walkClip);
       cowIdle.play();
@@ -414,11 +486,14 @@ export class NPCManager {
       idleAction: cowIdle,
       pos: new THREE.Vector3(10.5, 0, 12.5),
       homePos: new THREE.Vector3(10.5, 0, 12.5),
+      gatePos: LAKSHMI_GATE_POS.clone(),
       roadPos: new THREE.Vector3(7.5, 0, 1.8),
+      snackPos: LAKSHMI_SNACK_TARGET.clone(),
       state: 'graze',
       stateTimer: 0,
       yaw: -0.7,
       mooCd: 0,
+      dialogueCd: 0,
       speechText: null,
       speechTimer: 0,
     };
@@ -447,10 +522,13 @@ export class NPCManager {
     height: number;
     home: THREE.Vector3;
     waypoints: THREE.Vector3[];
-    hasStick?: boolean;
+    partnerId?: string;
+    initialThefts?: number;
+    initialFriend?: number;
   }): Promise<void> {
     const asset = await this.assets.instantiate(cfg.model, cfg.height);
-    asset.scene.position.copy(cfg.home);
+    const y0 = getWalkableSurfaceY(cfg.home.x, cfg.home.z);
+    asset.scene.position.set(cfg.home.x, y0, cfg.home.z);
     this.addContactShadow(asset.scene, 0.85, 0.85);
     this.scene.add(asset.scene);
 
@@ -467,73 +545,73 @@ export class NPCManager {
       else if (o.name === 'Torso') bones.torso = { obj: o, rest: o.quaternion.clone() };
     });
 
-    if (cfg.hasStick && bones.handR) {
-      const stick = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.00028, 0.00035, 0.0085, 7),
-        new THREE.MeshStandardMaterial({
-          color: cfg.role === 'catcher' ? 0x1565c0 : cfg.role === 'watchman' ? 0x6d4c41 : 0xd84315,
-          roughness: 0.7,
-        })
-      );
-      stick.position.set(0, 0.004, 0.002);
-      stick.rotation.z = Math.PI * 0.45;
-      bones.handR.add(stick);
-    }
-
+    const isFixed = cfg.waypoints.length <= 1;
     const npc: HumanNpc = {
       id: cfg.id,
       name: cfg.name,
       role: cfg.role,
       temperament: cfg.temperament,
+      mood: 'calm',
       voicePitch: cfg.voicePitch,
       mesh: asset.scene,
       bones,
-      position: cfg.home.clone(),
+      position: new THREE.Vector3(cfg.home.x, y0, cfg.home.z),
       homePos: cfg.home.clone(),
+      lookTarget: null,
+      distractTarget: null,
       knockVel: new THREE.Vector2(),
       waypoints: cfg.waypoints,
       wpIndex: 0,
       yaw: 0,
-      state: 'patrol',
-      stateTimer: 0,
+      state: isFixed ? (cfg.role === 'aunty' ? 'talking' : 'working') : 'walking',
+      stateTimer: 3 + Math.random() * 4,
+      chaseTimer: 0,
       chaseCooldown: 0,
-      swatCooldown: 0,
+      tagCooldown: 0,
       biscuitCd: 0,
       blockReactCd: 0,
+      dialogueCd: 0,
       barkAnnoyance: 0,
       annoyDecay: 0,
       droppedPanicLoot: false,
-      animTime: Math.random() * 10,
+      animTime: Math.random() * 6.28,
+      partnerId: cfg.partnerId,
+      memory: {
+        metPlayer: false,
+        visits: 0,
+        theftsWitnessed: cfg.initialThefts ?? 0,
+        escapesCount: 0,
+        timesFedPlayer: cfg.initialFriend ?? 0,
+        lastPrankType: null,
+      },
       speechText: null,
       speechTimer: 0,
-      speechTone: 'funny',
+      speechTone: 'friendly',
     };
-    this.animateHumanBones(npc, 0, false, 'patrol');
     this.humans.push(npc);
   }
 
   private async spawnDog(
     id: string,
     name: string,
-    gangId: DogNpc['gangId'],
+    personality: DogNpc['personality'],
     modelUrl: string,
     home: THREE.Vector3,
-    initialState: 'roam' | 'sleep',
+    initialState: DogNpc['state'],
     pitch: number,
-    isMateable: boolean,
-    inHeat: boolean,
-    coatTint?: string
+    coatTintHex?: string
   ): Promise<DogNpc> {
-    const asset = await this.assets.instantiate(modelUrl, 0.64);
-    asset.scene.position.copy(home);
-    this.addContactShadow(asset.scene, 0.85, 1.0);
+    const asset = await this.assets.instantiate(modelUrl, 0.56);
+    const y0 = getWalkableSurfaceY(home.x, home.z);
+    asset.scene.position.set(home.x, y0, home.z);
+    this.addContactShadow(asset.scene, 0.72, 0.9);
 
-    if (coatTint) {
-      const col = new THREE.Color(coatTint);
+    if (coatTintHex) {
+      const col = new THREE.Color(coatTintHex);
       asset.scene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
-          if (!Array.isArray(m.material) && (m.material as THREE.MeshStandardMaterial).color) {
+          if (!Array.isArray(m.material) && (m.material as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
             const std = m.material.clone() as THREE.MeshStandardMaterial;
             const hsl = { h: 0, s: 0, l: 0 };
             std.color.getHSL(hsl);
@@ -544,64 +622,16 @@ export class NPCManager {
       });
     }
 
-    let heatRing: THREE.Mesh | undefined;
-    if (isMateable) {
-      const ribbon = new THREE.Mesh(
-        new THREE.TorusGeometry(0.11, 0.024, 8, 16),
-        new THREE.MeshStandardMaterial({ color: 0xe91e63, roughness: 0.4 })
-      );
-      ribbon.rotation.x = Math.PI * 0.42;
-      ribbon.position.set(0, 0.43, 0.16);
-      asset.scene.add(ribbon);
-
-      heatRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.45, 0.62, 20),
-        new THREE.MeshBasicMaterial({
-          color: 0xff4081,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.72,
-        })
-      );
-      heatRing.rotation.x = -Math.PI / 2;
-      heatRing.position.y = 0.04;
-      heatRing.visible = inHeat;
-      asset.scene.add(heatRing);
-    }
-
-    let fightRing: THREE.Mesh | undefined;
-    if (!isMateable && gangId !== 'neutral') {
-      // Rival gang bandana & ground telegraph ring (visible only when telegraphing a lunge!)
-      const band = new THREE.Mesh(
-        new THREE.TorusGeometry(0.11, 0.022, 8, 16),
-        new THREE.MeshStandardMaterial({
-          color: gangId === 'park_crew' ? 0x29b6f6 : 0xe53935,
-          roughness: 0.5,
-        })
-      );
-      band.rotation.x = Math.PI * 0.42;
-      if (modelUrl.includes('Fox.glb')) {
-        band.position.set(0, 0.4, 0.25);
-      } else {
-        band.position.set(0, 0.43, 0.16);
-      }
-      asset.scene.add(band);
-
-      fightRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.48, 0.66, 20),
-        new THREE.MeshBasicMaterial({
-          color: 0xff3d00,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.85,
-        })
-      );
-      fightRing.rotation.x = -Math.PI / 2;
-      fightRing.position.y = 0.04;
-      fightRing.visible = false;
-      asset.scene.add(fightRing);
-    }
-
+    const bandana = new THREE.Mesh(
+      new THREE.TorusGeometry(0.11, 0.022, 8, 16),
+      new THREE.MeshStandardMaterial({
+        color: personality === 'competitive' ? 0xf2a900 : personality === 'playful' ? 0x26a69a : 0x8d6e63,
+        roughness: 0.45,
+      })
+    );
+    bandana.rotation.x = Math.PI * 0.42;
+    bandana.position.set(0, modelUrl.includes('Fox.glb') ? 0.4 : 0.43, modelUrl.includes('Fox.glb') ? 0.25 : 0.16);
+    asset.scene.add(bandana);
     this.scene.add(asset.scene);
 
     let mixer: THREE.AnimationMixer | null = null;
@@ -617,34 +647,26 @@ export class NPCManager {
     const dog: DogNpc = {
       id,
       name,
-      gangId,
-      isMateable,
-      inHeat,
+      personality,
       mesh: asset.scene,
-      heatRing,
-      fightRing,
+      bandanaMesh: bandana,
       mixer,
       actions,
       currentClip: '',
-      position: home.clone(),
+      position: new THREE.Vector3(home.x, y0, home.z),
       homePos: home.clone(),
       knockVel: new THREE.Vector2(),
       yaw: Math.random() * Math.PI * 2,
       pitch,
       state: initialState,
-      fightPhase: 'circle',
-      fightTimer: 1.0,
+      raceCpIndex: 0,
+      raceSpeed: personality === 'competitive' ? 8.15 : 7.55,
+      raceFinished: false,
       stateTimer: 4 + Math.random() * 5,
-      attackCd: 0,
       stopCd: 0,
-      allyBiteCd: 0,
-      rivalHp: 3,
-      maxHp: 3,
+      playCd: 0,
       befriended: false,
       following: false,
-      affection: 0,
-      courtship: { giftDone: false, courageDone: false, trickDone: false },
-      mated: false,
       targetFood: null,
       speechText: null,
       speechTimer: 0,
@@ -654,73 +676,17 @@ export class NPCManager {
     return dog;
   }
 
-  public async spawnPuppy(nearPos: THREE.Vector3): Promise<void> {
-    if (this.dogs.some((d) => d.isPuppy)) return;
-    const asset = await this.assets.instantiate('/assets/models/animals/ShibaInu.glb', 0.36);
-    asset.scene.position.set(nearPos.x + 0.8, 0, nearPos.z + 0.8);
-    this.addContactShadow(asset.scene, 0.5, 0.6);
-    this.scene.add(asset.scene);
-
-    let mixer: THREE.AnimationMixer | null = null;
-    const actions = new Map<string, THREE.AnimationAction>();
-    if (asset.animations.length > 0) {
-      mixer = new THREE.AnimationMixer(asset.scene);
-      for (const clip of asset.animations) {
-        const short = clip.name.includes('|') ? clip.name.split('|')[1] : clip.name;
-        actions.set(short, mixer.clipAction(clip));
-      }
-    }
-
-    const pup: DogNpc = {
-      id: 'chotu_pup',
-      name: 'Chotu (Pup)',
-      gangId: 'neutral',
-      isMateable: false,
-      inHeat: false,
-      isPuppy: true,
-      mesh: asset.scene,
-      mixer,
-      actions,
-      currentClip: '',
-      position: asset.scene.position.clone(),
-      homePos: nearPos.clone(),
-      knockVel: new THREE.Vector2(),
-      yaw: 0,
-      pitch: 1.85,
-      state: 'friend_follow',
-      fightPhase: 'circle',
-      fightTimer: 0,
-      stateTimer: 0,
-      attackCd: 0,
-      stopCd: 0,
-      allyBiteCd: 0,
-      rivalHp: 99,
-      maxHp: 99,
-      befriended: true,
-      following: true,
-      affection: 100,
-      courtship: { giftDone: true, courageDone: true, trickDone: true },
-      mated: true,
-      targetFood: null,
-      speechText: 'Yip! Following Dad!',
-      speechTimer: 3.5,
-    };
-    this.playDogClip(pup, 'Walk', 1.4);
-    this.dogs.push(pup);
-  }
-
   private spawnCat(id: string, name: string, home: THREE.Vector3, perch: THREE.Vector3): void {
     const g = new THREE.Group();
     const furMat = new THREE.MeshStandardMaterial({
-      color: id === 'cat_mandi' ? 0xf57c00 : 0x37474f,
+      color: id === 'cat_billi' ? 0xf57c00 : 0x37474f,
       roughness: 0.72,
     });
     const creamMat = new THREE.MeshStandardMaterial({ color: 0xfff8e1, roughness: 0.8 });
     const earInnerMat = new THREE.MeshStandardMaterial({ color: 0xf48fb1, roughness: 0.7 });
-    const eyeMat = new THREE.MeshBasicMaterial({ color: id === 'cat_mandi' ? 0x76ff03 : 0xffd54f });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: id === 'cat_billi' ? 0x76ff03 : 0xffd54f });
     const darkMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
 
-    // Sleek rounded torso & chest
     const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.28, 4, 10), furMat);
     body.rotation.x = Math.PI / 2;
     body.scale.set(0.95, 1.0, 1.02);
@@ -730,7 +696,6 @@ export class NPCManager {
     const chest = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 8), creamMat);
     chest.position.set(0, 0.23, 0.14);
 
-    // Expressive rounded head with pointed ears, inner pink, glowing cat eyes, whiskers/nose
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), furMat);
     head.scale.set(1.06, 0.92, 0.96);
     head.position.set(0, 0.39, 0.23);
@@ -813,6 +778,8 @@ export class NPCManager {
       state: 'wander',
       stateTimer: 3,
       chasedCounted: false,
+      roastCd: 0,
+      targetPos: null,
       speechText: null,
       speechTimer: 0,
     });
@@ -869,127 +836,53 @@ export class NPCManager {
     }
   }
 
-  private spawnHitSparks(pos: THREE.Vector3, color = 0xffc82c, count = 7): void {
-    const mat = new THREE.MeshBasicMaterial({ color });
-    const geo = new THREE.BoxGeometry(0.12, 0.12, 0.12);
-    for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(pos.x, pos.y + 0.45, pos.z);
-      this.scene.add(m);
-      const a = (i / count) * Math.PI * 2 + Math.random() * 0.5;
-      this.particles.push({
-        mesh: m,
-        vel: new THREE.Vector3(Math.cos(a) * 4.2, 2.5 + Math.random() * 2, Math.sin(a) * 4.2),
-        life: 0.45,
-        spin: 12,
-      });
+  private playDogClip(dog: DogNpc, clipName: string, timeScale = 1): void {
+    if (!dog.mixer) return;
+    if (dog.currentClip === clipName) {
+      const cur = dog.actions.get(clipName);
+      if (cur) cur.timeScale = timeScale;
+      return;
     }
+    const next = dog.actions.get(clipName) ?? dog.actions.get('Idle');
+    if (!next) return;
+    const prev = dog.actions.get(dog.currentClip);
+    if (prev) prev.fadeOut(0.18);
+    next.reset();
+    next.timeScale = timeScale;
+    next.fadeIn(0.18).play();
+    dog.currentClip = clipName;
   }
 
-  public getCourtshipStatusText(dog: DogNpc): string {
-    const missing: string[] = [];
-    if (!dog.courtship.giftDone) missing.push('Drop Food/Gift (X)');
-    if (!dog.courtship.courageDone) missing.push('Beat Rival / Chase Cat');
-    if (!dog.courtship.trickDone) missing.push('Beg (1) or Roll (3)');
-    if (missing.length === 0) return `100% Impressed! Press E to Mate ♥`;
-    const done = 3 - missing.length;
-    return `${done}/3 Tasks: ${missing.join(' • ')}`;
-  }
-
-  private syncDogAffection(dog: DogNpc): void {
-    const count =
-      (dog.courtship.giftDone ? 1 : 0) +
-      (dog.courtship.courageDone ? 1 : 0) +
-      (dog.courtship.trickDone ? 1 : 0);
-    dog.affection = count === 3 ? 100 : count * 33;
-  }
-
-  private unlockCourageForFemaleDogs(reason: string): void {
-    for (const d of this.dogs) {
-      if (d.isMateable && !d.mated && !d.courtship.courageDone) {
-        d.courtship.courageDone = true;
-        this.syncDogAffection(d);
-        this.callbacks.onCourtshipStep(d.name, `Impressed by ${reason}!`);
-      }
-    }
-  }
-
-  public onPlayerTrick(playerPos: THREE.Vector3, trick: 'beg' | 'roll'): void {
-    for (const d of this.dogs) {
-      if (!d.isMateable || d.mated) continue;
-      if (distXZ(d.position.x, d.position.z, playerPos.x, playerPos.z) < 8.5) {
-        if (!d.courtship.trickDone) {
-          d.courtship.trickDone = true;
-          this.syncDogAffection(d);
-          this.callbacks.onCourtshipStep(
-            d.name,
-            `Charmed by Chintu's ${trick === 'beg' ? 'Beg' : 'Roll'}!`
-          );
-        }
-        this.spawnHearts(d.position, 6);
-        this.audio.playBark(d.pitch, 0.45);
-        this.sayDog(d, this.getCourtshipStatusText(d), 3.2);
-      }
-    }
-  }
-
-  public findConnectableDogNearby(playerPos: THREE.Vector3): DogNpc | null {
-    for (const dog of this.dogs) {
-      if (dog.isPuppy) continue;
-      if (dog.isMateable && !dog.mated && distXZ(dog.position.x, dog.position.z, playerPos.x, playerPos.z) < 3.0) {
-        return dog;
-      }
-      if (!dog.isMateable && !dog.befriended && dog.state !== 'rival_challenge' && distXZ(dog.position.x, dog.position.z, playerPos.x, playerPos.z) < 2.8) {
-        return dog;
-      }
-    }
-    return null;
-  }
-
-  public findToggleablePackDogNearby(playerPos: THREE.Vector3): DogNpc | null {
+  public getNearestConnectableDog(pos: THREE.Vector3, maxDist = 2.8): DogNpc | null {
     let best: DogNpc | null = null;
-    let bestD = 3.4;
-    for (const dog of this.dogs) {
-      if (!dog.befriended) continue;
-      const d = distXZ(dog.position.x, dog.position.z, playerPos.x, playerPos.z);
-      if (d < bestD || (dog.following && d < 3.4 && best && !best.following)) {
-        bestD = d;
-        best = dog;
+    let bestDist = maxDist;
+    for (const d of this.dogs) {
+      if (d.state === 'sleep' || d.befriended || d.state === 'race') continue;
+      const dist = distXZ(pos.x, pos.z, d.position.x, d.position.z);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = d;
       }
     }
     return best;
   }
 
-  public togglePackFollowNearby(
-    playerPos: THREE.Vector3
-  ): { mode: 'unfollow' | 'follow' | 'none'; name: string } {
-    const followers = this.dogs.filter((d) => d.befriended && d.following);
-    const activeMate = this.dogs.find(
-      (d) => d.isMateable && !d.mated && distXZ(d.position.x, d.position.z, playerPos.x, playerPos.z) < 7.0
-    );
-
-    // Near an active Love Mission mate? Dismiss ALL following pack dogs in one press so nobody gets in the way!
-    if (activeMate && followers.length > 0) {
-      for (const d of followers) {
-        d.following = false;
-        d.state = 'roam';
-        d.targetFood = null;
-        // Step homePos politely away from the mate
-        const ang = Math.atan2(d.position.x - activeMate.position.x, d.position.z - activeMate.position.z);
-        d.homePos.set(
-          clamp(activeMate.position.x + Math.sin(ang) * 7.5, -58, 58),
-          0,
-          clamp(activeMate.position.z + Math.cos(ang) * 7.5, -58, 58)
-        );
-        d.yaw = Math.atan2(d.homePos.x - d.position.x, d.homePos.z - d.position.z);
-        this.sayDog(d, 'Giving you privacy, Boss! ♥', 2.4);
+  public findToggleablePackDogNearby(pos: THREE.Vector3, maxDist = 3.6): DogNpc | null {
+    let best: DogNpc | null = null;
+    let bestDist = maxDist;
+    for (const d of this.dogs) {
+      if (!d.befriended || d.state === 'race') continue;
+      const dist = distXZ(pos.x, pos.z, d.position.x, d.position.z);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = d;
       }
-      return {
-        mode: 'unfollow',
-        name: followers.length === 1 ? followers[0].name : `${followers.length} pack dogs`,
-      };
     }
+    return best;
+  }
 
+  public togglePackFollow(playerPos: THREE.Vector3): { mode: 'follow' | 'unfollow' | 'none'; name: string } {
+    const followers = this.dogs.filter((d) => d.befriended && d.following);
     const nearPack = this.findToggleablePackDogNearby(playerPos);
     if (nearPack) {
       nearPack.following = !nearPack.following;
@@ -997,11 +890,11 @@ export class NPCManager {
         nearPack.state = 'roam';
         nearPack.targetFood = null;
         nearPack.homePos.copy(nearPack.position);
-        this.sayDog(nearPack, 'Chilling right here, Boss!', 2.3);
+        this.sayDog(nearPack, 'Chilling on this block, Boss!', 2.3);
         return { mode: 'unfollow', name: nearPack.name };
       }
       nearPack.state = 'friend_follow';
-      this.sayDog(nearPack, 'Back on patrol with Boss!', 2.3);
+      this.sayDog(nearPack, 'On patrol with you, Chief!', 2.3);
       return { mode: 'follow', name: nearPack.name };
     }
 
@@ -1011,7 +904,7 @@ export class NPCManager {
         d.state = 'roam';
         d.targetFood = null;
         d.homePos.copy(d.position);
-        this.sayDog(d, 'Staying behind to guard the block!', 2.3);
+        this.sayDog(d, 'Holding the gully!', 2.3);
       }
       return {
         mode: 'unfollow',
@@ -1024,7 +917,7 @@ export class NPCManager {
       for (const d of allBefriended) {
         d.following = true;
         d.state = 'friend_follow';
-        this.sayDog(d, 'Squad rolling out!', 2.2);
+        this.sayDog(d, 'Pack squad rolling out!', 2.2);
       }
       return {
         mode: 'follow',
@@ -1035,302 +928,512 @@ export class NPCManager {
     return { mode: 'none', name: '' };
   }
 
-  public async connectOrCourtDog(dog: DogNpc, playerPos: THREE.Vector3): Promise<'connected' | 'need_tasks' | 'mated'> {
-    if (!dog.isMateable) {
-      dog.befriended = true;
-      dog.following = true;
-      dog.state = 'friend_follow';
-      this.audio.playBark(dog.pitch, 0.55);
-      this.sayDog(dog, 'Street Pack Ally! (Press U anytime to Unfollow)', 2.8);
-      this.callbacks.onDogBefriended(dog.id, dog.name);
-      return 'connected';
-    }
-
-    if (dog.affection < 100) {
-      this.sayDog(dog, this.getCourtshipStatusText(dog), 3.4);
-      this.audio.playBark(dog.pitch, 0.45);
-      this.triggerGangWarNear(dog.position);
-      return 'need_tasks';
-    }
-
-    dog.mated = true;
-    dog.inHeat = false;
-    if (dog.heatRing) dog.heatRing.visible = false;
+  public befriendDog(dog: DogNpc, silent = false): boolean {
+    if (dog.befriended) return false;
     dog.befriended = true;
     dog.following = true;
-    dog.state = 'romance_dance';
-    dog.stateTimer = 3.0;
-    this.spawnHearts(dog.position, 14);
-    this.audio.playDogRomance();
-    this.sayDog(dog, 'Mated & Happy! Welcome Chotu! ♥', 3.4);
-    await this.spawnPuppy(playerPos);
-    this.callbacks.onRomanceComplete(dog.name);
-    return 'mated';
+    dog.state = 'friend_follow';
+    this.spawnHearts(dog.position, 6);
+    if (!silent) {
+      this.audio.playPlayfulYip();
+      this.sayDog(dog, 'Official Walking Buddy! (Press U anytime to Stay)', 2.8);
+    }
+    this.callbacks.onDogBefriended(dog.id, dog.name);
+    return true;
   }
 
-  public triggerGangWarNear(spot: THREE.Vector3, specificGang?: DogNpc['gangId']): void {
-    let started = false;
+  public onPlayerPlayBow(playerPos: THREE.Vector3): { playedWithDog: boolean; nudgedHuman: boolean } {
+    let playedWithDog = false;
+    let nudgedHuman = false;
+
     for (const dog of this.dogs) {
-      if (dog.isMateable || dog.isPuppy || dog.befriended) continue;
-      const gangMatch = specificGang ? dog.gangId === specificGang : distXZ(dog.position.x, dog.position.z, spot.x, spot.z) < 24;
-      if (gangMatch && dog.state !== 'rival_challenge' && dog.state !== 'retreat') {
-        dog.state = 'rival_challenge';
-        dog.fightPhase = 'circle';
-        dog.fightTimer = 0.8 + Math.random() * 0.5;
-        dog.stateTimer = 18;
-        dog.rivalHp = dog.maxHp;
-        this.sayDog(dog, 'GRRR! Gang War!!', 2.4);
-        started = true;
+      if (dog.state === 'race') continue;
+      const d = distXZ(dog.position.x, dog.position.z, playerPos.x, playerPos.z);
+      if (d < 3.4) {
+        playedWithDog = true;
+        dog.state = 'play';
+        dog.stateTimer = 2.6;
+        this.spawnHearts(dog.position, 5);
+        this.audio.playPlayfulYip();
+        if (!dog.befriended) {
+          this.befriendDog(dog, true);
+          this.sayDog(dog, 'Play bow accepted! Friends forever!!', 2.8);
+        } else {
+          this.sayDog(dog, 'Zoomies!! Catch me if you can!', 2.2);
+        }
+        this.callbacks.onDogPlayInteraction(dog.name);
       }
     }
-    if (started) this.audio.playGrowl(true);
-  }
 
-  public triggerTheftReaction(
-    ownerNpcId: string | undefined,
-    sneaking: boolean,
-    area: AreaId,
-    isAlleyPlatter = false
-  ): void {
     for (const h of this.humans) {
-      const matchOwner = ownerNpcId && h.id === ownerNpcId;
-      const matchWatchman = area === 'colony' && h.role === 'watchman';
-      if (!matchOwner && !matchWatchman) continue;
-      if (sneaking && !isAlleyPlatter && Math.random() < 0.5) {
-        this.sayHuman(h, 'Hmm? Wind blew something?', 'funny', 2.2);
-        continue;
+      const d = distXZ(h.position.x, h.position.z, playerPos.x, playerPos.z);
+      if (d < 2.3 && h.state !== 'chase') {
+        nudgedHuman = true;
+        if (h.role === 'child') {
+          this.sayHuman(h, 'HAHAHA! Do it again Chintu!', 'friendly', 2.4);
+          this.audio.playReactionCue('friendly');
+        } else if (h.role === 'pavan') {
+          this.sayHuman(h, PAVAN_LINES.approaching, 'funny', 2.5);
+          this.audio.playReactionCue('funny');
+        } else if (h.temperament === 'feeder') {
+          this.humanPetOrTreat(h);
+        } else {
+          h.state = 'startled';
+          h.stateTimer = 1.2;
+          this.sayHuman(h, 'Arrey! Polite ankle boop?!', 'curious', 2.2);
+          this.audio.playReactionCue('curious');
+        }
       }
-      this.startHumanChase(
-        h,
-        isAlleyPlatter
-          ? pickRandom(SHOPKEEPER_LINES.alleySteal)
-          : h.role === 'babu'
-          ? pickRandom(SHOPKEEPER_LINES.chickenSteal)
-          : h.role === 'raju'
-          ? pickRandom(SHOPKEEPER_LINES.chaiSteal)
-          : pickRandom(SHOPKEEPER_LINES.watchman)
-      );
+    }
+
+    return { playedWithDog, nudgedHuman };
+  }
+
+  public onPlayerStealFrom(ownerId: string, itemLabel: string, playerPos: THREE.Vector3): void {
+    const owner = this.humans.find((h) => h.id === ownerId);
+    if (!owner) return;
+
+    owner.memory.theftsWitnessed++;
+
+    // Notice if Srinu the helper was distracted or Chintu sneaked cleanly from far
+    const d = distXZ(owner.position.x, owner.position.z, playerPos.x, playerPos.z);
+    if (d > 11.5) return;
+
+    if (owner.role === 'babu') {
+      owner.mood = 'alarmed';
+      this.callbacks.onBabuSuspicionChanged(owner.memory.theftsWitnessed);
+      this.startHumanChase(owner, BABU_LINES.stealingChicken);
+      this.callbacks.onSubtitleCue({
+        speaker: 'Babu Bhai',
+        text: owner.memory.theftsWitnessed === 1 ? BABU_LINES.stealingChicken : BABU_LINES.chasing,
+        mood: 'angry',
+        priority: 3,
+      });
+    } else if (owner.role === 'raju') {
+      const cust = this.humans.find((x) => x.id === 'chai_cust_1');
+      if (cust && distXZ(cust.position.x, cust.position.z, owner.position.x, owner.position.z) < 8) {
+        this.sayHuman(cust, RAJU_LINES.customerBanterStart, 'funny', 3.0);
+        this.callbacks.onSubtitleCue({
+          speaker: 'Gopal (Customer)',
+          text: RAJU_LINES.customerBanterStart,
+          mood: 'funny',
+          priority: 3,
+        });
+      }
+      const rajuLine =
+        owner.memory.theftsWitnessed >= 3
+          ? RAJU_LINES.threeThefts
+          : owner.memory.theftsWitnessed === 1
+          ? RAJU_LINES.biscuitTheft
+          : RAJU_LINES.upiChase;
+      this.callbacks.onRajuFriendshipChanged(Math.max(0, owner.memory.timesFedPlayer - 1));
+      if (owner.memory.theftsWitnessed <= 2) {
+        this.startHumanChase(owner, rajuLine);
+      } else {
+        owner.state = 'annoyed';
+        owner.stateTimer = 3.2;
+        this.sayHuman(owner, rajuLine, 'funny', 3.2);
+      }
+      this.callbacks.onSubtitleCue({
+        speaker: 'Raju Bhai',
+        text: `${rajuLine} (${itemLabel})`,
+        mood: 'funny',
+        priority: 3,
+      });
     }
   }
 
-  private startHumanChase(h: HumanNpc, line: string): void {
-    if (h.state === 'chase' || h.state === 'beat') return;
+  public onSlipperStolen(playerPos: THREE.Vector3): void {
+    // Check Colony Aunties reaction
+    const aunty = this.humans.find(
+      (h) => h.role === 'aunty' && distXZ(h.position.x, h.position.z, playerPos.x, playerPos.z) < 16
+    );
+    if (aunty) {
+      aunty.state = 'startled';
+      aunty.stateTimer = 2.4;
+      this.sayHuman(aunty, AUNTY_SLIPPER_LINE, 'angry', 2.8);
+      this.callbacks.onSubtitleCue({
+        speaker: aunty.name,
+        text: AUNTY_SLIPPER_LINE,
+        mood: 'angry',
+        priority: 3,
+      });
+    }
+
+    const ramu = this.humans.find((h) => h.id === 'ramu');
+    if (ramu && distXZ(ramu.position.x, ramu.position.z, playerPos.x, playerPos.z) < 22) {
+      this.audio.playWhistle();
+      this.startHumanChase(ramu, RAMU_LINES.seesSlipper);
+      this.callbacks.onSubtitleCue({
+        speaker: 'Watchman Ramu',
+        text: RAMU_LINES.seesSlipper,
+        mood: 'angry',
+        priority: 3,
+      });
+    }
+  }
+
+  public triggerDecoyPlateReaction(playerPos: THREE.Vector3): void {
+    const babu = this.humans.find((h) => h.role === 'babu');
+    if (!babu) return;
+    babu.state = 'curious';
+    babu.stateTimer = 3.2;
+    babu.lookTarget = playerPos.clone();
+    this.sayHuman(babu, BABU_LINES.decoySpring, 'funny', 4.0);
+    this.audio.playReactionCue('funny');
+    this.callbacks.onSubtitleCue(
+      {
+        speaker: 'Babu Bhai',
+        text: BABU_LINES.decoySpring,
+        mood: 'funny',
+        priority: 4,
+      },
+      4.5
+    );
+  }
+
+  public startHumanChase(h: HumanNpc, line: string): void {
+    if (h.state === 'chase') return;
     h.state = 'chase';
-    h.stateTimer = h.role === 'catcher' ? 14 : 11;
-    this.sayHuman(h, line, 'angry', 2.8);
-    if (h.role === 'watchman' || h.role === 'catcher') this.audio.playWhistle();
-    else this.audio.playHumanShout('angry', h.voicePitch);
-    this.callbacks.onChaseStarted(h.id, h.role);
-  }
-
-  public summonThreeStarCatcher(): void {
-    const vikram = this.humans.find((h) => h.role === 'catcher');
-    if (vikram && vikram.state !== 'chase' && vikram.state !== 'beat' && vikram.chaseCooldown <= 0) {
-      this.startHumanChase(vikram, '3-STAR ALERT! Municipal Dog Catcher incoming!');
+    h.chaseTimer = h.role === 'watchman' ? 11.5 : 10.0;
+    h.mood = 'alarmed';
+    this.sayHuman(h, line, 'angry', 3.0);
+    if (h.role === 'watchman') {
+      this.audio.playWhistle();
+    } else {
+      this.audio.playReactionCue('angry');
     }
+    this.callbacks.onChaseStarted(h.id, h.name, h.role);
   }
 
-  public triggerBucketChaos(area: AreaId): void {
-    if (area !== 'colony') return;
-    const ramu = this.humans.find((h) => h.role === 'watchman');
-    if (ramu && ramu.chaseCooldown <= 0) {
-      this.startHumanChase(ramu, pickRandom(SHOPKEEPER_LINES.watchman));
-    }
+  public distractWatchmanTo(pos: THREE.Vector3, reasonLine: string): boolean {
+    const ramu = this.humans.find((h) => h.id === 'ramu');
+    if (!ramu) return false;
+    ramu.state = 'curious';
+    ramu.stateTimer = 6.5;
+    ramu.distractTarget = pos.clone();
+    this.audio.playWhistle();
+    this.sayHuman(ramu, reasonLine, 'curious', 3.4);
+    this.callbacks.onSubtitleCue({
+      speaker: 'Watchman Ramu',
+      text: reasonLine,
+      mood: 'curious',
+      priority: 3,
+    });
+    this.callbacks.onWatchmanDistracted();
+    return true;
   }
 
-  public triggerTerritoryReaction(playerPos: THREE.Vector3): void {
+  public onPlayerBeg(playerPos: THREE.Vector3): { gotTreat: boolean; helperName: string | null } {
     for (const h of this.humans) {
-      if (distXZ(h.position.x, h.position.z, playerPos.x, playerPos.z) < 9) {
-        this.sayHuman(h, pickRandom(SHOPKEEPER_LINES.territoryMark), 'angry', 2.4);
-        this.audio.playHumanShout('angry', h.voicePitch);
+      const d = distXZ(h.position.x, h.position.z, playerPos.x, playerPos.z);
+      if (d < 4.5 && h.biscuitCd <= 0 && h.state !== 'chase') {
+        if (h.role === 'raju' || h.role === 'pedestrian' || h.role === 'aunty' || h.role === 'helper') {
+          h.biscuitCd = 11;
+          h.memory.timesFedPlayer++;
+          h.state = 'friendly';
+          h.stateTimer = 1.6;
+          this.audio.playReactionCue('friendly');
+          if (h.role === 'raju') {
+            this.callbacks.onRajuFriendshipChanged(h.memory.timesFedPlayer);
+            const rajuMsg =
+              h.memory.timesFedPlayer === 1 ? RAJU_LINES.firstMeeting : RAJU_LINES.afterFeeding;
+            this.sayHuman(h, rajuMsg, 'friendly', 3.2);
+            this.callbacks.onSubtitleCue({ speaker: 'Raju Bhai', text: rajuMsg, mood: 'friendly', priority: 3 });
+          } else {
+            this.sayHuman(h, pickRandom(PEDESTRIAN_FRIENDLY_LINES), 'friendly', 2.8);
+          }
+          const area: AreaId = h.role === 'raju' ? 'chai_bandi' : 'colony';
+          this.callbacks.onThrowBiscuit(h.position, area);
+          return { gotTreat: true, helperName: h.name };
+        }
+        if (h.role === 'babu') {
+          this.sayHuman(h, BABU_LINES.peaceful, 'funny', 2.6);
+          return { gotTreat: false, helperName: h.name };
+        }
+        if (h.role === 'child') {
+          this.sayHuman(h, MUNNA_LINES.missingBall, 'friendly', 2.8);
+          return { gotTreat: false, helperName: h.name };
+        }
+      }
+    }
+    return { gotTreat: false, helperName: null };
+  }
+
+  private humanPetOrTreat(h: HumanNpc): void {
+    h.state = 'friendly';
+    h.stateTimer = 2.0;
+    h.biscuitCd = 12;
+    this.spawnHearts(h.position, 4);
+    this.sayHuman(h, pickRandom(PEDESTRIAN_FRIENDLY_LINES), 'friendly', 2.6);
+    this.audio.playReactionCue('friendly');
+    if (h.role === 'raju' || h.role === 'pedestrian') {
+      h.memory.timesFedPlayer++;
+      this.callbacks.onThrowBiscuit(h.position, h.role === 'raju' ? 'chai_bandi' : 'colony');
+    }
+  }
+
+  public onPlayerSitOrSleepNear(playerPos: THREE.Vector3, pose: 'sit' | 'sleep'): void {
+    // Check Billi Rani reaction
+    for (const cat of this.cats) {
+      if (cat.id === 'cat_billi' && distXZ(cat.position.x, cat.position.z, playerPos.x, playerPos.z) < 5.2 && pose === 'sit') {
+        cat.speechText = BILLI_LINES.chintuSits;
+        cat.speechTimer = 3.2;
+        this.audio.playCatMeow(false);
+        this.callbacks.onSubtitleCue({
+          speaker: 'Billi Rani',
+          text: BILLI_LINES.chintuSits,
+          mood: 'calm',
+          priority: 2,
+        });
+        this.callbacks.onCatInteraction(cat.id, 'calm_sit');
+      }
+    }
+
+    // Check Lakshmi sit-beside line
+    if (this.cow && distXZ(this.cow.pos.x, this.cow.pos.z, playerPos.x, playerPos.z) < 4.5) {
+      this.cow.speechText = LAKSHMI_LINES.sitBeside;
+      this.cow.speechTimer = 3.4;
+      this.callbacks.onSubtitleCue({ speaker: 'Lakshmi', text: LAKSHMI_LINES.sitBeside, mood: 'calm', priority: 2 });
+    }
+
+    if (pose !== 'sleep') return;
+
+    for (const h of this.humans) {
+      const d = distXZ(h.position.x, h.position.z, playerPos.x, playerPos.z);
+      if (d > 6.0 || h.dialogueCd > 0) continue;
+      h.dialogueCd = 14;
+      if (h.role === 'raju') {
+        this.sayHuman(h, RAJU_LINES.sleepingOutside, 'funny', 3.4);
+        this.callbacks.onSubtitleCue({ speaker: 'Raju Bhai', text: RAJU_LINES.sleepingOutside, mood: 'funny', priority: 2 });
+      } else if (h.role === 'watchman') {
+        this.sayHuman(h, RAMU_LINES.sittingBeside, 'funny', 3.4);
+        this.callbacks.onSubtitleCue({ speaker: 'Watchman Ramu', text: RAMU_LINES.sittingBeside, mood: 'funny', priority: 2 });
+      } else if (h.role === 'pavan') {
+        this.sayHuman(h, PAVAN_LINES.sleepingNear, 'funny', 3.4);
+        this.callbacks.onSubtitleCue({ speaker: 'Auto Pavan', text: PAVAN_LINES.sleepingNear, mood: 'funny', priority: 2 });
+      } else if (h.role === 'child') {
+        this.sayHuman(h, MUNNA_LINES.liesDown, 'funny', 3.4);
+        this.callbacks.onSubtitleCue({ speaker: 'Little Munna', text: MUNNA_LINES.liesDown, mood: 'funny', priority: 2 });
+      }
+    }
+  }
+
+  public onPlayerDroppedItem(item: WorldItem, playerPos: THREE.Vector3): {
+    deliveredTiffin: boolean;
+    movedCow: boolean;
+    deliveredChaiItem: 'tea_cup' | 'biscuit_lid' | null;
+  } {
+    let deliveredTiffin = false;
+    let movedCow = false;
+    let deliveredChaiItem: 'tea_cup' | 'biscuit_lid' | null = null;
+
+    // 1. Pavan Lost Tiffin check
+    const pavan = this.humans.find((h) => h.role === 'pavan');
+    if (
+      item.category === 'tiffin' &&
+      pavan &&
+      distXZ(pavan.position.x, pavan.position.z, item.position.x, item.position.z) < 4.5
+    ) {
+      deliveredTiffin = true;
+      pavan.state = 'friendly';
+      pavan.stateTimer = 3.0;
+      this.sayHuman(pavan, 'Arrey Wah! Lunchbox still hot! Genuine Officer!', 'friendly', 3.4);
+      this.callbacks.onSubtitleCue({
+        speaker: 'Auto Pavan',
+        text: 'Arrey Wah! Lunchbox still hot! Genuine Chief Happiness Officer!',
+        mood: 'friendly',
+        priority: 4,
+      });
+      this.spawnHearts(pavan.position, 6);
+      return { deliveredTiffin, movedCow, deliveredChaiItem };
+    }
+
+    // 2. Raju Tea Cup / Biscuit Lid return
+    const raju = this.humans.find((h) => h.role === 'raju');
+    if (
+      (item.category === 'tea_cup' || item.category === 'biscuit_lid') &&
+      raju &&
+      distXZ(raju.position.x, raju.position.z, item.position.x, item.position.z) < 4.8
+    ) {
+      deliveredChaiItem = item.category;
+      raju.memory.timesFedPlayer++;
+      raju.state = 'friendly';
+      raju.stateTimer = 2.6;
+      this.sayHuman(raju, 'Wah Chintu! Zero breakages, full promotion!', 'friendly', 3.2);
+      this.audio.playReactionCue('friendly');
+      this.spawnHearts(raju.position, 5);
+      return { deliveredTiffin, movedCow, deliveredChaiItem };
+    }
+
+    // 3. Lakshmi Cow calm snack lure
+    if (
+      item.isFood &&
+      this.cow &&
+      distXZ(this.cow.pos.x, this.cow.pos.z, item.position.x, item.position.z) < 5.5
+    ) {
+      if (this.cow.state === 'gate_block' || this.cow.state === 'roadblock' || item.id === 'lakshmi_greens') {
+        movedCow = true;
+        this.moveCowForSnack();
+        return { deliveredTiffin, movedCow, deliveredChaiItem };
+      }
+    }
+
+    // 4. Dropped slipper near Watchman Ramu distracts him!
+    const ramu = this.humans.find((h) => h.id === 'ramu');
+    if (item.category === 'slipper' && ramu && distXZ(ramu.position.x, ramu.position.z, playerPos.x, playerPos.z) < 14) {
+      this.distractWatchmanTo(item.position, 'Wait—one unattended left-foot chappal! Inspecting!');
+    }
+
+    // 5. Friendly dogs curious about dropped treats
+    for (const dog of this.dogs) {
+      if (dog.state === 'sleep' || dog.state === 'race') continue;
+      if (distXZ(dog.position.x, dog.position.z, item.position.x, item.position.z) < 10.5 && item.isFood) {
+        dog.targetFood = item;
+        dog.state = 'steal_food';
+        this.sayDog(dog, pickRandom(PICKUP_QUIPS), 2.2);
         break;
       }
     }
-    this.triggerGangWarNear(playerPos);
-  }
 
-  private damageRivalDog(dog: DogNpc, fromPos: THREE.Vector3, dmg = 1): boolean {
-    const dx = dog.position.x - fromPos.x;
-    const dz = dog.position.z - fromPos.z;
-    const len = Math.max(0.1, Math.hypot(dx, dz));
-    dog.knockVel.set((dx / len) * 9.0, (dz / len) * 9.0);
-    dog.rivalHp -= dmg;
-    dog.fightPhase = 'circle';
-    dog.fightTimer = 1.0;
-    if (dog.fightRing) dog.fightRing.visible = false;
-    this.spawnHitSparks(dog.position, 0xffc82c, 7);
-    this.audio.playWhine();
-
-    if (dog.rivalHp <= 0) {
-      dog.state = 'retreat';
-      dog.stateTimer = 10;
-      dog.rivalHp = dog.maxHp;
-      this.sayDog(dog, 'YIPE! You win this turf!', 2.8);
-      this.unlockCourageForFemaleDogs(`defeating ${dog.name}`);
-      this.callbacks.onGangRivalDefeated(dog.name, dog.position.clone());
-      return true;
-    } else {
-      dog.state = 'rival_challenge';
-      dog.stateTimer = 16;
-      this.sayDog(dog, 'YELP! GRRR!!', 1.6);
-      return false;
-    }
-  }
-
-  public onPlayerBite(playerPos: THREE.Vector3): { stunnedHuman: boolean; hitRival: boolean } {
-    let stunnedHuman = false;
-    let hitRival = false;
-
-    for (const h of this.humans) {
-      if (h.role === 'child') continue;
-      const d = distXZ(h.position.x, h.position.z, playerPos.x, playerPos.z);
-      if (d < 2.2) {
-        h.state = 'stunned';
-        h.stateTimer = 3.0;
-        const dx = h.position.x - playerPos.x;
-        const dz = h.position.z - playerPos.z;
-        const len = Math.max(0.1, Math.hypot(dx, dz));
-        h.knockVel.set((dx / len) * 7.2, (dz / len) * 7.2);
-        this.spawnHitSparks(h.position, 0xff5252, 5);
-        this.sayHuman(h, pickRandom(SHOPKEEPER_LINES.ankleBite), 'angry', 2.4);
-        this.audio.playHumanShout('panic', h.voicePitch);
-        stunnedHuman = true;
-      }
-    }
-
-    for (const dog of this.dogs) {
-      if (dog.isPuppy || dog.isMateable || dog.befriended || dog.state === 'retreat') continue;
-      const d = distXZ(dog.position.x, dog.position.z, playerPos.x, playerPos.z);
-      if (d < 2.4) {
-        hitRival = true;
-        this.damageRivalDog(dog, playerPos, 1);
-        // Alert same-gang partner nearby to join the Gang War!
-        this.triggerGangWarNear(dog.position, dog.gangId);
-      }
-    }
-
-    return { stunnedHuman, hitRival };
+    return { deliveredTiffin, movedCow, deliveredChaiItem };
   }
 
   public onPlayerBark(playerPos: THREE.Vector3, isHowl: boolean): void {
     const barkRadius = isHowl ? 18 : 9.0;
 
+    // 1. Check Sheru race invite if Chintu barks near Sheru
+    const sheru = this.dogs.find((d) => d.id === 'sheru');
+    if (
+      !isHowl &&
+      sheru &&
+      !this.raceActive &&
+      distXZ(sheru.position.x, sheru.position.z, playerPos.x, playerPos.z) < 3.6
+    ) {
+      this.sayDog(sheru, 'Challenge accepted! Press E near me or bark again to Race!', 2.8);
+    }
+
+    // 2. React Humans
     for (const h of this.humans) {
       const d = distXZ(h.position.x, h.position.z, playerPos.x, playerPos.z);
       if (d >= barkRadius) continue;
 
-      h.barkAnnoyance += d < 4.5 ? 1 : 0.5;
+      h.barkAnnoyance += d < 4.5 ? 1 : 0.45;
       h.annoyDecay = 7.0;
 
-      if (h.temperament === 'enforcer') {
-        if (h.barkAnnoyance >= 2 && h.chaseCooldown <= 0) {
-          this.startHumanChase(h, 'ENOUGH BARKING!! Come here you nuisance!');
-        } else if (h.state === 'patrol' || h.state === 'idle' || h.state === 'yield') {
-          h.state = 'startled';
-          h.stateTimer = 1.5;
-          this.sayHuman(h, 'Oy! Stop barking outside my shop!', 'angry', 2.2);
-          this.audio.playHumanShout('angry', h.voicePitch);
+      if (h.role === 'helper' && d < 8.5) {
+        h.state = 'curious';
+        h.stateTimer = 5.0;
+        h.distractTarget = playerPos.clone();
+        this.sayHuman(h, 'Huh? What was that noise?!', 'curious', 2.4);
+      } else if (h.role === 'watchman') {
+        if (d > 5.0 && h.state !== 'chase') {
+          this.distractWatchmanTo(playerPos, RAMU_LINES.approaching);
+        } else if (h.barkAnnoyance >= 2.2 && h.chaseCooldown <= 0) {
+          this.startHumanChase(h, RAMU_LINES.firstEncounter);
         }
-      } else if (h.temperament === 'grumpy') {
-        if (h.barkAnnoyance >= 2 && d < 6.5) {
-          // DogTA panic flee + loot drop!
-          h.state = 'flee';
-          h.stateTimer = 4.5;
-          this.sayHuman(h, 'AYYO MAD DOG!! HELP!!', 'angry', 2.6);
-          this.audio.playHumanShout('panic', h.voicePitch);
-          if (!h.droppedPanicLoot) {
-            h.droppedPanicLoot = true;
-            this.callbacks.onPanicLootDrop(h.position.clone());
-          }
+      } else if (h.role === 'babu') {
+        if (h.barkAnnoyance >= 2.2 && h.chaseCooldown <= 0) {
+          this.startHumanChase(h, BABU_LINES.returned);
         } else {
-          h.state = 'startled';
-          h.stateTimer = 1.5;
-          this.sayHuman(h, pickRandom(SHOPKEEPER_LINES.grumpyBlocked), 'angry', 2.2);
-          this.audio.playHumanShout('startled', h.voicePitch);
+          h.state = 'suspicious';
+          h.stateTimer = 2.0;
+          this.sayHuman(h, BABU_LINES.firstEncounter, 'angry', 2.4);
+          this.audio.playReactionCue('angry');
         }
-      } else if (h.temperament === 'feeder') {
-        if (h.biscuitCd <= 0 && d < 5.5 && Math.random() < 0.5) {
-          this.humanTossBiscuit(h);
-        } else {
-          h.state = 'startled';
-          h.stateTimer = 1.4;
-          this.sayHuman(h, 'Whoa! Hungry or just excited, Chintu?', 'funny', 2.2);
-          this.audio.playHumanShout('startled', h.voicePitch);
+      } else if (h.role === 'pavan') {
+        if (h.dialogueCd <= 0) {
+          h.dialogueCd = 9;
+          this.sayHuman(h, PAVAN_LINES.meter, 'funny', 2.6);
+          this.audio.playReactionCue('funny');
         }
-      } else if (h.temperament === 'kid') {
-        h.state = 'petting';
-        h.stateTimer = 2.0;
-        this.sayHuman(h, 'Haha! Bark louder Chintu!', 'friendly', 2.0);
-        this.audio.playHumanShout('friendly', h.voicePitch);
+      } else if (h.role === 'child') {
+        h.state = 'friendly';
+        h.stateTimer = 1.6;
+        this.sayHuman(h, 'Haha! Woof woof right back, Chintu!', 'friendly', 2.4);
+        this.audio.playReactionCue('friendly');
+      } else if (h.temperament === 'grumpy' && h.barkAnnoyance >= 2.4 && d < 6.5) {
+        h.state = 'startled';
+        h.stateTimer = 2.6;
+        this.sayHuman(h, pickRandom(PEDESTRIAN_ANNOYED_LINES), 'angry', 2.4);
+        this.audio.playReactionCue('curious');
+        if (!h.droppedPanicLoot) {
+          h.droppedPanicLoot = true;
+          this.callbacks.onDropItem('biscuit', h.position.clone());
+        }
+      } else if (d < 4.5 && h.dialogueCd <= 0) {
+        h.dialogueCd = 8;
+        this.sayHuman(h, h.role === 'raju' ? RAJU_LINES.secondVisit : 'Woof?! Who taught this pup opera?', 'funny', 2.2);
       }
     }
 
-    if (this.cow && distXZ(this.cow.pos.x, this.cow.pos.z, playerPos.x, playerPos.z) < 7.5 && this.cow.mooCd <= 0) {
-      this.cow.mooCd = 5.0;
-      this.audio.playCowMoo();
-    }
-
+    // 3. React Street Dogs (Wake sleepers, wag/howl chorus, NO gang wars!)
     for (const dog of this.dogs) {
-      if (dog.isPuppy) {
-        this.audio.playPuppyYip();
-        continue;
-      }
+      if (dog.state === 'race') continue;
       const d = distXZ(dog.position.x, dog.position.z, playerPos.x, playerPos.z);
-      if (d >= barkRadius + 4) continue;
-
-      if (dog.state === 'sleep') {
-        dog.state = 'roam';
-        dog.stateTimer = 4;
-        this.sayDog(dog, 'Borf?! Who woke me up?!', 2.4);
-        this.audio.playBark(dog.pitch, 0.55);
-      } else if (isHowl) {
-        this.sayDog(dog, 'AWOOOOO!!', 2.6);
-        setTimeout(() => this.audio.playBark(dog.pitch, 0.5), 240);
-        if (dog.befriended) dog.state = 'friend_follow';
-      } else if (dog.state === 'rival_challenge' && d < 3.6) {
-        // Close power-bark staggers and knocks back fighting rivals!
-        const dx = dog.position.x - playerPos.x;
-        const dz = dog.position.z - playerPos.z;
-        const len = Math.max(0.1, Math.hypot(dx, dz));
-        dog.knockVel.set((dx / len) * 6.5, (dz / len) * 6.5);
-        dog.fightPhase = 'circle';
-        dog.fightTimer = 1.2;
-        if (dog.fightRing) dog.fightRing.visible = false;
-        this.audio.playGrowl(true);
-      } else if (d < 6.8) {
-        if (dog.isMateable && !dog.mated) {
+      if (d < barkRadius) {
+        if (dog.state === 'sleep') {
+          dog.state = 'roam';
+          dog.stateTimer = 5;
           this.audio.playBark(dog.pitch, 0.45);
-          this.sayDog(dog, this.getCourtshipStatusText(dog), 3.0);
-          this.triggerGangWarNear(dog.position);
-        } else if (!dog.befriended && dog.gangId !== 'neutral' && d < 5.5) {
-          // Barking back-and-forth starts a Gang War with rival crews!
-          this.audio.playBark(dog.pitch, 0.65, true);
-          this.triggerGangWarNear(dog.position, dog.gangId);
-        } else {
-          this.audio.playBark(dog.pitch, 0.55);
-          if (!dog.befriended) {
-            this.sayDog(dog, 'Woof! Press E to Connect!', 2.0);
-          }
+          this.sayDog(dog, 'Yawn! Tea break over?!', 2.2);
+        } else if (isHowl) {
+          dog.state = dog.befriended ? 'friend_follow' : 'play';
+          dog.stateTimer = 2.5;
+          this.audio.playHowl();
+          this.sayDog(dog, 'AWOOOOO! Neighbourhood choir!', 2.4);
+        } else if (!dog.befriended && d < 5.5) {
+          this.audio.playBark(dog.pitch, 0.48);
+          this.sayDog(dog, 'Woof! Press Play (8) or E to Hang Out!', 2.2);
         }
       }
     }
 
+    // 4. React Cats (Sarcastic Billi Rani roast instead of terror only!)
     for (const cat of this.cats) {
       const d = distXZ(cat.position.x, cat.position.z, playerPos.x, playerPos.z);
-      if (d < barkRadius && cat.state !== 'flee') {
-        cat.state = 'flee';
-        cat.stateTimer = 5.0;
-        this.audio.playCatMeow(true);
-        cat.speechText = 'HISS! Crazy street dog!';
-        cat.speechTimer = 2.2;
-        if (!cat.chasedCounted) {
-          cat.chasedCounted = true;
-          this.unlockCourageForFemaleDogs(`chasing ${cat.name}`);
-          this.callbacks.onCatChased(cat.id);
+      if (d < barkRadius) {
+        if (cat.id === 'cat_billi') {
+          this.audio.playCatMeow(false);
+          if (d < 4.5 && cat.state !== 'flee') {
+            cat.state = 'flee';
+            cat.stateTimer = 4.2;
+            cat.speechText = BILLI_LINES.chasing;
+            cat.speechTimer = 3.2;
+            this.callbacks.onSubtitleCue({ speaker: 'Billi Rani', text: BILLI_LINES.chasing, mood: 'funny', priority: 2 });
+            if (!cat.chasedCounted) {
+              cat.chasedCounted = true;
+              this.callbacks.onCatInteraction(cat.id, 'chased');
+            }
+          } else {
+            cat.speechText = BILLI_LINES.chintuBarks;
+            cat.speechTimer = 3.0;
+            this.callbacks.onSubtitleCue({ speaker: 'Billi Rani', text: BILLI_LINES.chintuBarks, mood: 'funny', priority: 2 });
+          }
+        } else {
+          cat.state = 'flee';
+          cat.stateTimer = 4.5;
+          this.audio.playCatMeow(true);
+          cat.speechText = 'Dramatic exit!';
+          cat.speechTimer = 2.0;
+          if (!cat.chasedCounted) {
+            cat.chasedCounted = true;
+            this.callbacks.onCatInteraction(cat.id, 'chased');
+          }
         }
       }
     }
 
+    // 5. Cow
+    if (this.cow && distXZ(this.cow.pos.x, this.cow.pos.z, playerPos.x, playerPos.z) < 6.0 && this.cow.dialogueCd <= 0) {
+      this.cow.dialogueCd = 9;
+      this.cow.speechText = LAKSHMI_LINES.barkedAt;
+      this.cow.speechTimer = 2.8;
+      this.audio.playCowMoo();
+      this.callbacks.onSubtitleCue({ speaker: 'Lakshmi', text: LAKSHMI_LINES.barkedAt, mood: 'calm', priority: 2 });
+    }
+
+    // 6. Pigeons
     let scatteredAny = false;
     for (const p of this.pigeons) {
       const d = distXZ(p.position.x, p.position.z, playerPos.x, playerPos.z);
@@ -1345,61 +1448,64 @@ export class NPCManager {
     if (scatteredAny) this.audio.playPigeonFlutter();
   }
 
-  private humanTossBiscuit(h: HumanNpc): void {
-    h.state = 'toss';
-    h.stateTimer = 1.2;
-    h.biscuitCd = 16;
-    this.sayHuman(h, pickRandom(SHOPKEEPER_LINES.biscuitToss), 'friendly', 2.4);
-    this.audio.playHumanShout('friendly', h.voicePitch);
-    this.callbacks.onThrowBiscuit(h.position);
-  }
-
-  public onPlayerDroppedItem(item: WorldItem): void {
-    // Prioritize unmated female dogs in heat FIRST so Pack Allies never steal Love Mission gifts!
-    for (const dog of this.dogs) {
-      if (!dog.isMateable || dog.mated || dog.state === 'sleep') continue;
-      if (distXZ(dog.position.x, dog.position.z, item.position.x, item.position.z) < 13) {
-        if (item.isFood || item.category === 'slipper') {
-          dog.targetFood = item;
-          dog.state = 'steal_food';
-          this.sayDog(dog, 'Ooh, a gift for me?! ♥', 2.4);
-          return;
-        }
-      }
-    }
-
-    for (const dog of this.dogs) {
-      if (dog.state === 'sleep' || dog.isPuppy) continue;
-      if (distXZ(dog.position.x, dog.position.z, item.position.x, item.position.z) < 11) {
-        if (item.isFood) {
-          dog.targetFood = item;
-          dog.state = 'steal_food';
-          this.sayDog(dog, 'Ooh, dropped treat!', 2.2);
-          break;
-        }
-      }
-    }
-  }
-
   public checkMunnaBallReturn(playerPos: THREE.Vector3, carriedCategory: string | null): boolean {
     if (carriedCategory !== 'ball') return false;
     const munna = this.humans.find((h) => h.role === 'child');
     if (!munna) return false;
     const d = distXZ(munna.position.x, munna.position.z, playerPos.x, playerPos.z);
-    if (d < 4.0) {
-      this.sayHuman(munna, 'MY RED BALL! Chintu is the best!!', 'friendly', 3.4);
-      this.audio.playHumanShout('friendly', munna.voicePitch);
+    if (d < 4.2) {
+      munna.state = 'friendly';
+      munna.stateTimer = 2.8;
+      this.sayHuman(munna, MUNNA_LINES.returnedBall, 'friendly', 3.6);
+      this.audio.playReactionCue('friendly');
+      this.callbacks.onSubtitleCue({
+        speaker: 'Little Munna',
+        text: MUNNA_LINES.returnedBall,
+        mood: 'friendly',
+        priority: 4,
+      });
+      this.spawnHearts(munna.position, 6);
       this.callbacks.onBallReturnedToMunna();
       return true;
     }
     return false;
   }
 
+  public startParkGateCowBlock(): void {
+    if (!this.cow || this.cow.state === 'gate_block') return;
+    this.cow.state = 'gate_block';
+    this.cow.speechText = LAKSHMI_LINES.grazing;
+    this.cow.speechTimer = 4.2;
+    if (this.cow.walkAction && this.cow.idleAction) {
+      this.cow.idleAction.stop();
+      this.cow.walkAction.play();
+    }
+  }
+
+  public moveCowForSnack(): void {
+    if (!this.cow) return;
+    this.cow.state = 'move_to_snack';
+    this.cow.speechText = LAKSHMI_LINES.movingCalmly;
+    this.cow.speechTimer = 4.0;
+    this.audio.playCowMoo();
+    if (this.cow.walkAction && this.cow.idleAction) {
+      this.cow.idleAction.stop();
+      this.cow.walkAction.play();
+    }
+    this.callbacks.onSubtitleCue({
+      speaker: 'Lakshmi',
+      text: LAKSHMI_LINES.movingCalmly,
+      mood: 'calm',
+      priority: 4,
+    });
+    this.callbacks.onCowMovedCalmly();
+  }
+
   public triggerCowRoadblock(): boolean {
     if (!this.cow || this.cow.state !== 'graze') return false;
     this.cow.state = 'roadblock';
     this.cow.stateTimer = 14;
-    this.cow.speechText = pickRandom(STREET_SCENE_LINES.cowRoadblock);
+    this.cow.speechText = LAKSHMI_LINES.honkingTraffic;
     this.cow.speechTimer = 4.2;
     this.audio.playCowMoo();
     if (this.cow.walkAction && this.cow.idleAction) {
@@ -1410,32 +1516,108 @@ export class NPCManager {
   }
 
   public getActiveCowRoadPos(): THREE.Vector3 | null {
-    if (!this.cow || this.cow.state === 'graze') return null;
+    if (!this.cow || this.cow.state === 'graze' || this.cow.state === 'move_to_snack') return null;
     return this.cow.pos;
   }
 
-  public triggerCatRoast(playerPos: THREE.Vector3): boolean {
-    let best: CatNpc | null = null;
-    let bestD = Infinity;
-    for (const c of this.cats) {
-      const d = distXZ(c.position.x, c.position.z, playerPos.x, playerPos.z);
-      if (d < bestD) {
-        bestD = d;
-        best = c;
+  public startGullyRace(): void {
+    this.raceActive = true;
+    const racers = ['sheru', 'rocky', 'pinky'];
+    for (let i = 0; i < racers.length; i++) {
+      const dog = this.dogs.find((d) => d.id === racers[i]);
+      if (!dog) continue;
+      dog.state = 'race';
+      dog.raceCpIndex = 0;
+      dog.raceFinished = false;
+      dog.position.set(RACE_CHECKPOINTS[0].x - 2 + i * 1.4, getWalkableSurfaceY(RACE_CHECKPOINTS[0].x, RACE_CHECKPOINTS[0].z), RACE_CHECKPOINTS[0].z - 3);
+      this.sayDog(dog, 'Zoomies READY!', 2.2);
+    }
+  }
+
+  public stopGullyRace(): void {
+    this.raceActive = false;
+    for (const dog of this.dogs) {
+      if (dog.state === 'race') {
+        dog.state = dog.following ? 'friend_follow' : 'roam';
+        dog.raceCpIndex = 0;
+        dog.raceFinished = false;
       }
     }
-    if (!best) return false;
-    best.speechText = pickRandom(STREET_SCENE_LINES.catRoast);
-    best.speechTimer = 3.6;
+  }
+
+  public unlockBilliFriendship(): void {
+    const billi = this.cats.find((c) => c.id === 'cat_billi');
+    if (!billi) return;
+    billi.state = 'friendly_sit';
+    billi.speechText = BILLI_LINES.befriended;
+    billi.speechTimer = 4.5;
+    this.spawnHearts(billi.position, 6);
+    this.callbacks.onSubtitleCue({
+      speaker: 'Billi Rani',
+      text: BILLI_LINES.befriended,
+      mood: 'friendly',
+      priority: 4,
+    });
+  }
+
+  public triggerCelebrationGathering(): void {
+    const guests = ['babu', 'raju', 'ramu', 'pavan', 'munna'];
+    for (let i = 0; i < guests.length; i++) {
+      const h = this.humans.find((x) => x.id === guests[i]);
+      if (!h) continue;
+      const ang = (i / guests.length) * Math.PI * 2;
+      const gx = PODIUM_POS.x + Math.cos(ang) * 4.2;
+      const gz = PODIUM_POS.z + Math.sin(ang) * 4.2;
+      h.position.set(gx, getWalkableSurfaceY(gx, gz), gz);
+      h.state = 'celebrate';
+      h.stateTimer = 20;
+      h.yaw = Math.atan2(PODIUM_POS.x - gx, PODIUM_POS.z - gz);
+      this.spawnHearts(h.position, 3);
+    }
+    for (let i = 0; i < this.dogs.length; i++) {
+      const d = this.dogs[i];
+      const ang = (i / this.dogs.length) * Math.PI * 2 + 0.3;
+      const gx = PODIUM_POS.x + Math.cos(ang) * 3.1;
+      const gz = PODIUM_POS.z + Math.sin(ang) * 3.1;
+      d.position.set(gx, getWalkableSurfaceY(gx, gz), gz);
+      d.state = 'celebrate';
+      d.stateTimer = 20;
+      d.yaw = Math.atan2(PODIUM_POS.x - gx, PODIUM_POS.z - gz);
+    }
+  }
+
+  public triggerCatFishSteal(fishPos: THREE.Vector3): void {
+    const billi = this.cats[0];
+    if (!billi) return;
+    billi.state = 'steal_fish';
+    billi.targetPos = fishPos.clone();
+    billi.stateTimer = 5.5;
+    billi.speechText = BILLI_LINES.stealsFish;
+    billi.speechTimer = 3.8;
     this.audio.playCatMeow(false);
-    return true;
+    this.callbacks.onCatInteraction(billi.id, 'fish_stolen');
+  }
+
+  public triggerVendorTomatoReaction(origin: THREE.Vector3): void {
+    const subbu = this.humans.find((h) => h.role === 'vendor');
+    if (subbu) {
+      subbu.state = 'startled';
+      subbu.stateTimer = 3.2;
+      subbu.distractTarget = origin.clone();
+      this.sayHuman(subbu, VENDOR_LINES.tomatoScatter, 'angry', 3.4);
+      this.audio.playReactionCue('funny');
+    }
+    const munna = this.humans.find((h) => h.role === 'child');
+    if (munna && distXZ(munna.position.x, munna.position.z, origin.x, origin.z) < 35) {
+      this.sayHuman(munna, MUNNA_LINES.chasingTomato, 'funny', 3.2);
+    }
   }
 
   public triggerBabuComedyMonologue(): boolean {
     const babu = this.humans.find((h) => h.role === 'babu');
     if (!babu || babu.state === 'chase') return false;
-    this.sayHuman(babu, pickRandom(STREET_SCENE_LINES.babuMonologue), 'funny', 3.8);
-    this.audio.playHumanShout('angry', babu.voicePitch);
+    this.sayHuman(babu, pickRandom(BABU_LINES.general), 'funny', 3.8);
+    this.audio.playReactionCue('funny');
     return true;
   }
 
@@ -1443,7 +1625,7 @@ export class NPCManager {
     let best: HumanNpc | null = null;
     let bestD = 28;
     for (const h of this.humans) {
-      if (h.state === 'chase' || h.temperament === 'enforcer' || h.temperament === 'grumpy') continue;
+      if (h.state === 'chase' || h.temperament === 'enforcer') continue;
       const d = distXZ(h.position.x, h.position.z, playerPos.x, playerPos.z);
       if (d < bestD) {
         bestD = d;
@@ -1451,21 +1633,79 @@ export class NPCManager {
       }
     }
     if (!best) return null;
-    this.sayHuman(best, 'Parle-G Rain for good boy Chintu!!', 'friendly', 3.4);
-    this.audio.playHumanShout('friendly', best.voicePitch);
+    this.sayHuman(best, 'Parle-G Rain for Chief Happiness Chintu!!', 'friendly', 3.4);
+    this.audio.playReactionCue('friendly');
     this.spawnHearts(best.position, 5);
     return best.position.clone();
   }
 
-  public getActiveChaseCount(): number {
+  public getActiveChaseInfo(): { count: number; chaserName: string | null } {
     let count = 0;
+    let chaserName: string | null = null;
     for (const h of this.humans) {
-      if (h.state === 'chase' || h.state === 'beat') count++;
+      if (h.state === 'chase') {
+        count++;
+        if (!chaserName) chaserName = h.name;
+      }
     }
-    return count;
+    return { count, chaserName };
   }
 
-  private sayHuman(h: HumanNpc, text: string, tone: 'angry' | 'friendly' | 'funny', dur = 2.4): void {
+  public getActiveChaseCount(): number {
+    return this.getActiveChaseInfo().count;
+  }
+
+  public getSpeechBubbles(camera: THREE.Camera, width: number, height: number): SpeechBubble[] {
+    const out: SpeechBubble[] = [];
+    const proj = new THREE.Vector3();
+
+    const pushBubble = (
+      id: string,
+      speaker: string,
+      text: string,
+      pos: THREE.Vector3,
+      yOff: number,
+      tone: SpeechBubble['tone']
+    ) => {
+      proj.set(pos.x, pos.y + yOff, pos.z);
+      proj.project(camera);
+      const visible = proj.z > -1 && proj.z < 1 && Math.abs(proj.x) <= 0.96 && Math.abs(proj.y) <= 0.94;
+      out.push({
+        id,
+        speaker,
+        text,
+        worldX: pos.x,
+        worldY: pos.y + yOff,
+        worldZ: pos.z,
+        screenX: (proj.x * 0.5 + 0.5) * width,
+        screenY: (-proj.y * 0.5 + 0.5) * height,
+        visible,
+        tone,
+      });
+    };
+
+    for (const h of this.humans) {
+      if (h.speechText && h.speechTimer > 0) {
+        pushBubble(h.id, h.name, h.speechText, h.position, h.role === 'child' ? 1.55 : 2.05, h.speechTone);
+      }
+    }
+    for (const d of this.dogs) {
+      if (d.speechText && d.speechTimer > 0) {
+        pushBubble(d.id, d.name, d.speechText, d.position, 1.0, 'animal');
+      }
+    }
+    for (const c of this.cats) {
+      if (c.speechText && c.speechTimer > 0) {
+        pushBubble(c.id, c.name, c.speechText, c.position, 0.85, 'animal');
+      }
+    }
+    if (this.cow && this.cow.speechText && this.cow.speechTimer > 0) {
+      pushBubble('cow', 'Lakshmi the Cow', this.cow.speechText, this.cow.pos, 1.85, 'animal');
+    }
+    return out;
+  }
+
+  private sayHuman(h: HumanNpc, text: string, tone: HumanNpc['speechTone'], dur = 2.6): void {
     h.speechText = text;
     h.speechTone = tone;
     h.speechTimer = dur;
@@ -1476,28 +1716,42 @@ export class NPCManager {
     d.speechTimer = dur;
   }
 
-  public update(dt: number, playerPos: THREE.Vector3, playerSpeed: number): void {
+  public update(dt: number, playerPos: THREE.Vector3): void {
     const nowSec = performance.now() * 0.001;
 
+    // 0. Floating particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const hp = this.particles[i];
       hp.life -= dt;
       hp.mesh.position.addScaledVector(hp.vel, dt);
       hp.vel.y -= 5.5 * dt;
       hp.mesh.rotation.y += dt * hp.spin;
-      hp.mesh.rotation.x += dt * hp.spin * 0.5;
       if (hp.life <= 0) {
         this.scene.remove(hp.mesh);
         this.particles.splice(i, 1);
       }
     }
 
-    // 1. Update Humans (with panic flee, stop-when-blocked, chasing, swatting)
+    // Periodic Colony Aunty background gossip when player walks nearby!
+    this.banterTimer -= dt;
+    if (this.banterTimer <= 0) {
+      this.banterTimer = 16;
+      const a1 = this.humans.find((h) => h.id === 'aunty_rama');
+      const a2 = this.humans.find((h) => h.id === 'aunty_kamala');
+      if (a1 && a2 && distXZ(a1.position.x, a1.position.z, playerPos.x, playerPos.z) < 20) {
+        const pair = pickRandom(AUNTY_BANTER_PAIRS);
+        this.sayHuman(a1, pair[0], 'funny', 3.4);
+        this.sayHuman(a2, pair[1], 'funny', 4.2);
+      }
+    }
+
+    // 1. Update Humans
     for (const h of this.humans) {
       h.chaseCooldown = Math.max(0, h.chaseCooldown - dt);
-      h.swatCooldown = Math.max(0, h.swatCooldown - dt);
+      h.tagCooldown = Math.max(0, h.tagCooldown - dt);
       h.biscuitCd = Math.max(0, h.biscuitCd - dt);
       h.blockReactCd = Math.max(0, h.blockReactCd - dt);
+      h.dialogueCd = Math.max(0, h.dialogueCd - dt);
       if (h.annoyDecay > 0) {
         h.annoyDecay -= dt;
         if (h.annoyDecay <= 0) h.barkAnnoyance = 0;
@@ -1507,399 +1761,247 @@ export class NPCManager {
         if (h.speechTimer <= 0) h.speechText = null;
       }
 
+      if (h.knockVel.lengthSq() > 0.01) {
+        h.position.x = clamp(h.position.x + h.knockVel.x * dt, -65, 65);
+        h.position.z = clamp(h.position.z + h.knockVel.y * dt, -65, 65);
+        h.knockVel.multiplyScalar(Math.max(0, 1 - dt * 6));
+      }
+
       const dToPlayer = distXZ(h.position.x, h.position.z, playerPos.x, playerPos.z);
+      let moving = false;
 
-      if (dToPlayer < 0.95 && playerSpeed > 7.5 && h.knockVel.length() < 1.5) {
-        const dx = h.position.x - playerPos.x;
-        const dz = h.position.z - playerPos.z;
-        const len = Math.max(0.1, Math.hypot(dx, dz));
-        h.knockVel.set((dx / len) * 6.0, (dz / len) * 6.0);
-        if (h.state === 'patrol' || h.state === 'yield') {
-          h.state = 'startled';
-          h.stateTimer = 1.2;
-          this.sayHuman(h, 'Whoa!! Watch out Chintu!', 'funny', 2.0);
-          this.audio.playHumanShout('startled', h.voicePitch);
+      // First encounter contextual greetings
+      if (!h.memory.metPlayer && dToPlayer < 4.5 && h.state !== 'chase' && h.dialogueCd <= 0) {
+        h.memory.metPlayer = true;
+        h.dialogueCd = 8;
+        if (h.role === 'raju') {
+          this.sayHuman(h, RAJU_LINES.firstMeeting, 'friendly', 3.4);
+          this.callbacks.onSubtitleCue({ speaker: 'Raju Bhai', text: RAJU_LINES.firstMeeting, mood: 'friendly', priority: 2 });
+        } else if (h.role === 'babu') {
+          this.sayHuman(h, BABU_LINES.firstEncounter, 'curious', 3.2);
+          this.callbacks.onSubtitleCue({ speaker: 'Babu Bhai', text: BABU_LINES.firstEncounter, mood: 'curious', priority: 2 });
+        } else if (h.role === 'watchman') {
+          this.sayHuman(h, RAMU_LINES.firstEncounter, 'angry', 3.2);
+          this.callbacks.onSubtitleCue({ speaker: 'Watchman Ramu', text: RAMU_LINES.firstEncounter, mood: 'curious', priority: 2 });
+        } else if (h.role === 'pavan') {
+          this.sayHuman(h, PAVAN_LINES.approaching, 'funny', 3.0);
+        } else if (h.role === 'aunty') {
+          this.sayHuman(h, AUNTY_CUTE_LINE, 'friendly', 2.8);
         }
       }
 
-      if (h.knockVel.lengthSq() > 0.02) {
-        h.position.x = clamp(h.position.x + h.knockVel.x * dt, -66, 66);
-        h.position.z = clamp(h.position.z + h.knockVel.y * dt, -66, 66);
-        h.knockVel.multiplyScalar(Math.exp(-dt * 6));
-      }
+      if (h.state === 'chase') {
+        moving = true;
+        h.chaseTimer -= dt;
+        const dx = playerPos.x - h.position.x;
+        const dz = playerPos.z - h.position.z;
+        const len = Math.max(0.01, Math.hypot(dx, dz));
+        const spd = h.role === 'watchman' ? 6.0 : 5.65;
+        h.position.x += (dx / len) * spd * dt;
+        h.position.z += (dz / len) * spd * dt;
+        h.yaw = lerpAngle(h.yaw, Math.atan2(dx, dz), Math.min(1, dt * 10));
 
-      if ((h.state === 'patrol' || h.state === 'returning') && dToPlayer < 2.2) {
-        const toPlayerX = playerPos.x - h.position.x;
-        const toPlayerZ = playerPos.z - h.position.z;
-        const fwdDot = Math.sin(h.yaw) * toPlayerX + Math.cos(h.yaw) * toPlayerZ;
-        if (fwdDot > 0.1 || dToPlayer < 1.45) {
-          h.state = 'yield';
-          h.stateTimer = 1.6;
-          if (h.blockReactCd <= 0) {
-            h.blockReactCd = 6.5;
-            if (h.temperament === 'feeder') {
-              if (h.biscuitCd <= 0 && Math.random() < 0.45) {
-                this.humanTossBiscuit(h);
-              } else {
-                h.state = 'petting';
-                h.stateTimer = 1.8;
-                this.sayHuman(h, 'Hey Chintu, blocking traffic again?', 'friendly', 2.0);
-                this.audio.playHumanShout('friendly', h.voicePitch);
-              }
-            } else if (h.temperament === 'grumpy') {
-              this.sayHuman(h, pickRandom(SHOPKEEPER_LINES.grumpyBlocked), 'angry', 2.0);
-              this.audio.playHumanShout('angry', h.voicePitch);
-            } else if (h.temperament === 'kid') {
-              h.state = 'petting';
-              h.stateTimer = 1.8;
-              this.sayHuman(h, 'Aww Chintu wants to play!', 'friendly', 2.0);
-            } else {
-              this.sayHuman(h, 'Move aside, dog! Watching you!', 'angry', 1.8);
-            }
-          }
+        if (dToPlayer < 1.25 && h.tagCooldown <= 0) {
+          h.tagCooldown = 3.0;
+          this.callbacks.onChaseCaught(h.id, h.name, h.position.clone());
         }
-      }
 
-      let moveTarget: THREE.Vector3 | null = null;
-      let moveSpeed = 2.2;
-
-      if (h.state === 'flee') {
+        const homeDist = distXZ(h.position.x, h.position.z, h.homePos.x, h.homePos.z);
+        if (h.chaseTimer <= 0 || dToPlayer > 22 || homeDist > 26) {
+          h.state = 'tired';
+          h.stateTimer = 2.6;
+          h.chaseCooldown = 6.5;
+          h.memory.escapesCount++;
+          h.mood = 'exhausted';
+          const outLine =
+            h.role === 'babu'
+              ? BABU_LINES.escaped
+              : h.role === 'watchman'
+              ? h.memory.escapesCount >= 2
+                ? RAMU_LINES.repeatedEscapes
+                : RAMU_LINES.exhausted
+              : RAJU_LINES.caught;
+          this.sayHuman(h, outLine, 'funny', 3.4);
+          this.callbacks.onSubtitleCue({ speaker: h.name, text: outLine, mood: 'funny', priority: 3 });
+          this.callbacks.onChaseEscaped(h.id, h.name, h.role);
+        }
+      } else if (h.state === 'tired' || h.state === 'startled' || h.state === 'annoyed' || h.state === 'suspicious' || h.state === 'friendly' || h.state === 'celebrate') {
         h.stateTimer -= dt;
-        const awayX = h.position.x - playerPos.x;
-        const awayZ = h.position.z - playerPos.z;
-        const dist = Math.max(0.1, Math.hypot(awayX, awayZ));
-        moveSpeed = 5.4;
-        h.position.x = clamp(h.position.x + (awayX / dist) * moveSpeed * dt, -64, 64);
-        h.position.z = clamp(h.position.z + (awayZ / dist) * moveSpeed * dt, -64, 64);
-        h.yaw = lerpAngle(h.yaw, Math.atan2(awayX, awayZ), Math.min(1, dt * 10));
-        if (h.stateTimer <= 0 || dist > 20) {
-          h.state = 'returning';
-          h.droppedPanicLoot = false;
+        if (h.lookTarget || dToPlayer < 8) {
+          const tx = h.lookTarget ? h.lookTarget.x : playerPos.x;
+          const tz = h.lookTarget ? h.lookTarget.z : playerPos.z;
+          h.yaw = lerpAngle(h.yaw, Math.atan2(tx - h.position.x, tz - h.position.z), Math.min(1, dt * 6));
         }
-      } else if (
-        h.state === 'stunned' ||
-        h.state === 'beat' ||
-        h.state === 'toss' ||
-        h.state === 'yield' ||
-        h.state === 'startled' ||
-        h.state === 'petting'
-      ) {
-        h.stateTimer -= dt;
-        const lookYaw = Math.atan2(playerPos.x - h.position.x, playerPos.z - h.position.z);
-        h.yaw = lerpAngle(h.yaw, lookYaw, Math.min(1, dt * 10));
         if (h.stateTimer <= 0) {
-          if (h.state === 'yield' && dToPlayer < 1.8) {
-            h.stateTimer = 0.6;
-          } else {
-            h.state = h.state === 'beat' ? 'chase' : 'patrol';
-            if (h.state === 'chase') h.stateTimer = 7.0;
-          }
+          h.lookTarget = null;
+          h.state = 'recovering';
+          h.stateTimer = 1.5;
         }
-      } else if (h.state === 'chase') {
+      } else if (h.state === 'curious') {
         h.stateTimer -= dt;
-        moveTarget = playerPos;
-        moveSpeed = h.role === 'catcher' ? 6.6 : h.role === 'watchman' ? 6.2 : 5.8;
-        if (dToPlayer < 1.45 && h.swatCooldown <= 0) {
-          h.swatCooldown = 2.0;
-          h.state = 'beat';
-          h.stateTimer = 0.6;
-          this.sayHuman(h, pickRandom(SHOPKEEPER_LINES.humanBeatDog), 'angry', 1.8);
-          this.audio.playHumanShout('angry', h.voicePitch);
-          this.callbacks.onPlayerSwatted(20, h.position, h.name);
-        }
-        if (h.stateTimer <= 0 || dToPlayer > 26) {
-          h.state = 'returning';
-          h.chaseCooldown = 5;
-          h.barkAnnoyance = 0;
-          this.sayHuman(h, 'Ayyo, too fast! Next time Chintu!', 'funny', 2.4);
-          this.callbacks.onChaseEscaped(h.id, h.role);
-        }
-      } else if (h.state === 'returning') {
-        moveTarget = h.homePos;
-        moveSpeed = 3.2;
-        if (distXZ(h.position.x, h.position.z, h.homePos.x, h.homePos.z) < 1.2) {
-          h.state = 'patrol';
-        }
-      } else {
-        const wp = h.waypoints[h.wpIndex];
-        if (wp) {
-          moveTarget = wp;
-          moveSpeed = h.role === 'babu' || h.role === 'raju' ? 1.1 : 2.1;
-          if (distXZ(h.position.x, h.position.z, wp.x, wp.z) < 0.7) {
-            h.wpIndex = (h.wpIndex + 1) % h.waypoints.length;
+        if (h.distractTarget) {
+          const dx = h.distractTarget.x - h.position.x;
+          const dz = h.distractTarget.z - h.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist > 1.2) {
+            moving = true;
+            h.position.x += (dx / dist) * 2.8 * dt;
+            h.position.z += (dz / dist) * 2.8 * dt;
+            h.yaw = lerpAngle(h.yaw, Math.atan2(dx, dz), Math.min(1, dt * 7));
           }
         }
-      }
-
-      let isMoving = h.state === 'flee';
-      if (moveTarget) {
-        const dx = moveTarget.x - h.position.x;
-        const dz = moveTarget.z - h.position.z;
+        if (h.stateTimer <= 0) {
+          h.distractTarget = null;
+          h.state = 'recovering';
+        }
+      } else if (h.state === 'recovering') {
+        const dx = h.homePos.x - h.position.x;
+        const dz = h.homePos.z - h.position.z;
         const dist = Math.hypot(dx, dz);
-        if (dist > 0.45 && (h.state !== 'returning' || dToPlayer > 1.5)) {
-          isMoving = true;
-          h.position.x += (dx / dist) * moveSpeed * dt;
-          h.position.z += (dz / dist) * moveSpeed * dt;
-          h.yaw = lerpAngle(h.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
+        if (dist > 0.6) {
+          moving = true;
+          h.position.x += (dx / dist) * 2.6 * dt;
+          h.position.z += (dz / dist) * 2.6 * dt;
+          h.yaw = lerpAngle(h.yaw, Math.atan2(dx, dz), Math.min(1, dt * 7));
+        } else {
+          h.mood = 'calm';
+          h.state = h.waypoints.length <= 1 ? (h.role === 'aunty' ? 'talking' : 'working') : 'walking';
+        }
+      } else if (h.state === 'walking' && h.waypoints.length > 1) {
+        if (dToPlayer < 1.9 && h.blockReactCd <= 0) {
+          h.state = 'curious';
+          h.stateTimer = 1.4;
+          h.blockReactCd = 6;
+          if (h.temperament === 'feeder' && h.biscuitCd <= 0) {
+            h.biscuitCd = 15;
+            this.sayHuman(h, 'Arrey handsome boy! Wait, catch this biscuit!', 'friendly', 2.4);
+            this.callbacks.onThrowBiscuit(h.position, 'colony');
+          }
+        } else {
+          moving = true;
+          const wp = h.waypoints[h.wpIndex];
+          const dx = wp.x - h.position.x;
+          const dz = wp.z - h.position.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.45) {
+            h.wpIndex = (h.wpIndex + 1) % h.waypoints.length;
+          } else {
+            const spd = h.role === 'child' ? 2.4 : 1.7;
+            h.position.x += (dx / dist) * spd * dt;
+            h.position.z += (dz / dist) * spd * dt;
+            h.yaw = lerpAngle(h.yaw, Math.atan2(dx, dz), Math.min(1, dt * 6));
+          }
+        }
+      } else if (h.partnerId) {
+        const partner = this.humans.find((p) => p.id === h.partnerId);
+        if (partner) {
+          h.yaw = lerpAngle(
+            h.yaw,
+            Math.atan2(partner.position.x - h.position.x, partner.position.z - h.position.z),
+            Math.min(1, dt * 4)
+          );
         }
       }
 
       h.position.y = getWalkableSurfaceY(h.position.x, h.position.z);
       h.mesh.position.copy(h.position);
       h.mesh.rotation.y = h.yaw;
-      h.mesh.rotation.z = h.knockVel.length() * 0.04;
-
       if (dToPlayer < 48) {
-        this.animateHumanBones(h, dt, isMoving, h.state);
+        this.animateHumanBones(h, dt, moving, h.state);
       }
     }
 
-    // Separate overlapping humans smoothly
-    for (let i = 0; i < this.humans.length; i++) {
-      for (let j = i + 1; j < this.humans.length; j++) {
-        const a = this.humans[i];
-        const b = this.humans[j];
-        const dx = b.position.x - a.position.x;
-        const dz = b.position.z - a.position.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 0.95) {
-          const nx = d > 0.01 ? dx / d : Math.cos(i * 1.7 + j);
-          const nz = d > 0.01 ? dz / d : Math.sin(i * 1.7 + j);
-          const push = (0.95 - d) * 0.5;
-          a.position.x = clamp(a.position.x - nx * push, -66, 66);
-          a.position.z = clamp(a.position.z - nz * push, -66, 66);
-          b.position.x = clamp(b.position.x + nx * push, -66, 66);
-          b.position.z = clamp(b.position.z + nz * push, -66, 66);
-          a.position.y = getWalkableSurfaceY(a.position.x, a.position.z);
-          b.position.y = getWalkableSurfaceY(b.position.x, b.position.z);
-          a.mesh.position.copy(a.position);
-          b.mesh.position.copy(b.position);
-        }
-      }
-    }
-
-    // 2. Update Dogs (Minimalistic Fight Phases + Allied Brawling + Stop-in-front!)
+    // 2. Update Street Dogs
     for (let dogIdx = 0; dogIdx < this.dogs.length; dogIdx++) {
       const dog = this.dogs[dogIdx];
-      dog.attackCd = Math.max(0, dog.attackCd - dt);
       dog.stopCd = Math.max(0, dog.stopCd - dt);
-      dog.allyBiteCd = Math.max(0, dog.allyBiteCd - dt);
+      dog.playCd = Math.max(0, dog.playCd - dt);
       if (dog.speechTimer > 0) {
         dog.speechTimer -= dt;
         if (dog.speechTimer <= 0) dog.speechText = null;
       }
-      if (dog.heatRing && dog.inHeat) {
-        dog.heatRing.visible = true;
-        dog.heatRing.scale.setScalar(1 + Math.sin(nowSec * 5) * 0.14);
-      }
-      if (dog.fightRing) {
-        dog.fightRing.visible = dog.state === 'rival_challenge' && dog.fightPhase === 'telegraph';
-        if (dog.fightRing.visible) {
-          dog.fightRing.scale.setScalar(1 + Math.sin(nowSec * 16) * 0.15);
-        }
+      if (dog.knockVel.lengthSq() > 0.01) {
+        dog.position.x = clamp(dog.position.x + dog.knockVel.x * dt, -66, 66);
+        dog.position.z = clamp(dog.position.z + dog.knockVel.y * dt, -66, 66);
+        dog.knockVel.multiplyScalar(Math.max(0, 1 - dt * 6));
       }
 
       const dToPlayer = distXZ(dog.position.x, dog.position.z, playerPos.x, playerPos.z);
-
-      if (dToPlayer < 1.05 && dToPlayer > 0.02) {
-        const dx = dog.position.x - playerPos.x;
-        const dz = dog.position.z - playerPos.z;
-        const push = (1.05 - dToPlayer) * 4.5;
-        dog.knockVel.add(new THREE.Vector2((dx / dToPlayer) * push, (dz / dToPlayer) * push));
-      }
-
-      if (dog.knockVel.lengthSq() > 0.02) {
-        dog.position.x = clamp(dog.position.x + dog.knockVel.x * dt, -66, 66);
-        dog.position.z = clamp(dog.position.z + dog.knockVel.y * dt, -66, 66);
-        dog.knockVel.multiplyScalar(Math.exp(-dt * 6));
-      }
-
-      if (dog.state === 'roam' && !dog.isPuppy && dToPlayer < 2.3) {
-        const toPlayerX = playerPos.x - dog.position.x;
-        const toPlayerZ = playerPos.z - dog.position.z;
-        const fwdDot = Math.sin(dog.yaw) * toPlayerX + Math.cos(dog.yaw) * toPlayerZ;
-        if (fwdDot > 0.1 || dToPlayer < 1.55) {
-          dog.state = 'yield_stop';
-          dog.stateTimer = 2.0;
-          if (dog.stopCd <= 0) {
-            dog.stopCd = 6.0;
-            if (dog.isMateable && !dog.mated) {
-              this.sayDog(dog, this.getCourtshipStatusText(dog), 3.2);
-            } else {
-              this.sayDog(dog, pickRandom(SHOPKEEPER_LINES.dogStopped), 2.0);
-            }
-          }
-        }
-      }
-
       let movingSpeed = 0;
 
-      if (dog.state === 'yield_stop') {
-        dog.stateTimer -= dt;
-        const lookYaw = Math.atan2(playerPos.x - dog.position.x, playerPos.z - dog.position.z);
-        dog.yaw = lerpAngle(dog.yaw, lookYaw, Math.min(1, dt * 8));
-        if (dog.stateTimer <= 0) {
-          if (dToPlayer < 2.0) dog.stateTimer = 0.6;
-          else {
-            dog.state = 'roam';
-            dog.stateTimer = 4;
-          }
-        }
-      } else if (dog.state === 'romance_dance') {
-        dog.stateTimer -= dt;
-        dog.yaw += dt * 5.0;
-        if (dog.stateTimer <= 0) dog.state = 'friend_follow';
-      } else if (dog.state === 'rival_challenge') {
-        dog.stateTimer -= dt;
-        dog.fightTimer -= dt;
-        const dx = playerPos.x - dog.position.x;
-        const dz = playerPos.z - dog.position.z;
+      if (dog.state === 'race') {
+        const cp = RACE_CHECKPOINTS[dog.raceCpIndex] ?? RACE_CHECKPOINTS[0];
+        const dx = cp.x - dog.position.x;
+        const dz = cp.z - dog.position.z;
         const dist = Math.hypot(dx, dz);
-        const faceYaw = Math.atan2(dx, dz);
-
-        if (dog.fightPhase === 'circle') {
-          // Circle/stalk around Chintu at unique angles & spacing so rivals don't stack!
-          const orbitRadius = 2.3 + (dogIdx % 3) * 0.45;
-          const dirSign = dogIdx % 2 === 0 ? 1 : -1;
-          if (dist > orbitRadius) {
-            movingSpeed = 5.8;
-            dog.position.x += (dx / dist) * movingSpeed * dt;
-            dog.position.z += (dz / dist) * movingSpeed * dt;
-            dog.yaw = lerpAngle(dog.yaw, faceYaw, Math.min(1, dt * 8));
-          } else {
-            movingSpeed = 2.6;
-            const tangX = (-dz / Math.max(0.1, dist)) * dirSign;
-            const tangZ = (dx / Math.max(0.1, dist)) * dirSign;
-            dog.position.x += tangX * movingSpeed * dt;
-            dog.position.z += tangZ * movingSpeed * dt;
-            dog.yaw = lerpAngle(dog.yaw, faceYaw, Math.min(1, dt * 10));
+        movingSpeed = dog.raceSpeed;
+        if (dist < 2.1) {
+          dog.raceCpIndex++;
+          if (dog.raceCpIndex >= RACE_CHECKPOINTS.length) {
+            if (!dog.raceFinished) {
+              dog.raceFinished = true;
+              this.callbacks.onRivalRaceFinish(dog.name);
+            }
+            dog.state = 'play';
+            dog.stateTimer = 3.0;
           }
-          if (dog.fightTimer <= 0 && dist < 3.6) {
-            dog.fightPhase = 'telegraph';
-            dog.fightTimer = 0.55;
-            this.audio.playGrowl(false);
-          }
-        } else if (dog.fightPhase === 'telegraph') {
-          dog.yaw = lerpAngle(dog.yaw, faceYaw, Math.min(1, dt * 12));
-          if (dog.fightTimer <= 0) {
-            dog.fightPhase = 'lunge';
-            dog.fightTimer = 0.35;
-            dog.knockVel.set(Math.sin(dog.yaw) * 10, Math.cos(dog.yaw) * 10);
-            this.audio.playBark(dog.pitch, 0.72);
-          }
-        } else if (dog.fightPhase === 'lunge') {
-          movingSpeed = 8.0;
-          if (dist < 1.45 && dog.attackCd <= 0) {
-            dog.attackCd = 1.6;
-            this.spawnHitSparks(playerPos, 0xff3d00, 5);
-            this.callbacks.onPlayerSwatted(12, dog.position, dog.name);
-          }
-          if (dog.fightTimer <= 0) {
-            dog.fightPhase = 'circle';
-            dog.fightTimer = 1.1;
-          }
-        }
-
-        if (dog.stateTimer <= 0 || dist > 26) {
-          dog.state = 'roam';
-        }
-      } else if (dog.state === 'retreat') {
-        dog.stateTimer -= dt;
-        const dx = dog.homePos.x - dog.position.x;
-        const dz = dog.homePos.z - dog.position.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 1.0) {
-          movingSpeed = 6.8;
+        } else {
           dog.position.x += (dx / dist) * movingSpeed * dt;
           dog.position.z += (dz / dist) * movingSpeed * dt;
           dog.yaw = lerpAngle(dog.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
         }
-        if (dog.stateTimer <= 0) dog.state = 'roam';
-      } else if (dog.state === 'steal_food' && dog.targetFood) {
-        const tf = dog.targetFood;
-        if (tf.collected || tf.carriedBy !== 'none') {
+      } else if (dog.state === 'celebrate' || dog.state === 'play') {
+        dog.stateTimer -= dt;
+        dog.yaw += dt * (dog.state === 'play' ? 4.2 : 1.0);
+        if (dog.stateTimer <= 0) {
+          dog.state = dog.following ? 'friend_follow' : 'roam';
+        }
+      } else if (dog.state === 'steal_food' && dog.targetFood && !dog.targetFood.collected) {
+        const dx = dog.targetFood.position.x - dog.position.x;
+        const dz = dog.targetFood.position.z - dog.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.9) {
+          dog.targetFood.collected = true;
+          dog.targetFood.mesh.visible = false;
+          dog.targetFood.respawnTimer = 26;
+          this.audio.playEat();
+          this.callbacks.onDogStoleFood(dog.name, dog.targetFood.label);
           dog.targetFood = null;
-          dog.state = dog.befriended && dog.following ? 'friend_follow' : 'roam';
+          dog.state = dog.following ? 'friend_follow' : 'roam';
         } else {
-          const dx = tf.position.x - dog.position.x;
-          const dz = tf.position.z - dog.position.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist < 0.85) {
-            tf.collected = true;
-            tf.mesh.visible = false;
-            tf.respawnTimer = 28;
-            this.audio.playEat();
-            if (dog.isMateable && !dog.mated) {
-              if (!dog.courtship.giftDone) {
-                dog.courtship.giftDone = true;
-                this.syncDogAffection(dog);
-                this.callbacks.onCourtshipStep(dog.name, `Loved the ${tf.label}!`);
-              }
-              this.spawnHearts(dog.position, 6);
-              this.sayDog(dog, this.getCourtshipStatusText(dog), 3.2);
-              dog.state = 'roam';
-            } else {
-              this.sayDog(dog, 'NOM NOM! Mine now!', 2.4);
-              this.callbacks.onDogStoleFood(dog.name, tf.label);
-              dog.state = dog.befriended && dog.following ? 'friend_follow' : 'roam';
-            }
-            dog.targetFood = null;
-          } else {
-            movingSpeed = 5.4;
-            dog.position.x += (dx / dist) * movingSpeed * dt;
-            dog.position.z += (dz / dist) * movingSpeed * dt;
-            dog.yaw = lerpAngle(dog.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
-          }
+          movingSpeed = 5.4;
+          dog.position.x += (dx / dist) * movingSpeed * dt;
+          dog.position.z += (dz / dist) * movingSpeed * dt;
+          dog.yaw = lerpAngle(dog.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
         }
-      } else if (dog.state === 'friend_follow') {
-        if (!dog.following) {
-          dog.state = 'roam';
-          continue;
-        }
-        // Pack Allies fan out uniquely around Chintu (stepping slightly wider near a courtship mate!)
-        const activeRival = !dog.isPuppy ? this.dogs.find((r) => r.state === 'rival_challenge') : undefined;
-        const nearMate = this.dogs.some(
-          (m) => m.isMateable && !m.mated && distXZ(m.position.x, m.position.z, playerPos.x, playerPos.z) < 6.0
-        );
-        const target = activeRival ? activeRival.position : playerPos;
-        const slotAngle = dogIdx * 1.35 + (dog.isPuppy ? 0.65 : 0);
-        const slotDist = activeRival ? 1.5 : nearMate ? 4.8 : dog.isPuppy ? 1.75 : 3.25;
-        const goalX = target.x + Math.sin(slotAngle) * slotDist;
-        const goalZ = target.z + Math.cos(slotAngle) * slotDist;
+      } else if (dog.state === 'friend_follow' && dog.following) {
+        const slotAngle = dogIdx * 1.4;
+        const slotDist = 3.1;
+        const goalX = playerPos.x + Math.sin(slotAngle) * slotDist;
+        const goalZ = playerPos.z + Math.cos(slotAngle) * slotDist;
         const dx = goalX - dog.position.x;
         const dz = goalZ - dog.position.z;
         const dist = Math.hypot(dx, dz);
-        const distToTarget = distXZ(dog.position.x, dog.position.z, target.x, target.z);
-        if (dist > 0.35) {
-          movingSpeed = activeRival || dist > 8 ? 7.8 : 4.8;
+        if (dist > 0.45) {
+          movingSpeed = dist > 7 ? 7.6 : 4.8;
           dog.position.x += (dx / dist) * movingSpeed * dt;
           dog.position.z += (dz / dist) * movingSpeed * dt;
           dog.yaw = lerpAngle(dog.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
         } else {
-          dog.yaw = lerpAngle(
-            dog.yaw,
-            Math.atan2(target.x - dog.position.x, target.z - dog.position.z),
-            Math.min(1, dt * 8)
-          );
-          if (activeRival && distToTarget < 2.25 && dog.allyBiteCd <= 0) {
-            dog.allyBiteCd = 2.1;
-            this.audio.playBark(dog.pitch, 0.55);
-            this.sayDog(dog, 'Got your back, Boss!', 1.5);
-            this.damageRivalDog(activeRival, dog.position, 1);
-          }
+          dog.yaw = lerpAngle(dog.yaw, Math.atan2(playerPos.x - dog.position.x, playerPos.z - dog.position.z), Math.min(1, dt * 6));
         }
       } else if (dog.state === 'roam') {
         dog.stateTimer -= dt;
         movingSpeed = 1.9;
         dog.position.x += Math.sin(dog.yaw) * movingSpeed * dt;
         dog.position.z += Math.cos(dog.yaw) * movingSpeed * dt;
-        if (distXZ(dog.position.x, dog.position.z, dog.homePos.x, dog.homePos.z) > 9) {
+        if (distXZ(dog.position.x, dog.position.z, dog.homePos.x, dog.homePos.z) > 8.5) {
           dog.yaw = Math.atan2(dog.homePos.x - dog.position.x, dog.homePos.z - dog.position.z);
         }
         if (dog.stateTimer <= 0) {
           dog.stateTimer = 4 + Math.random() * 5;
           dog.yaw += (Math.random() - 0.5) * 2.4;
-          if (!dog.isMateable && Math.random() < 0.2) dog.state = 'sleep';
+          if (Math.random() < 0.22) dog.state = 'sleep';
         }
       } else if (dog.state === 'sleep') {
         dog.stateTimer -= dt;
@@ -1909,171 +2011,114 @@ export class NPCManager {
         }
       }
 
+      dog.position.y = getWalkableSurfaceY(dog.position.x, dog.position.z);
       dog.mesh.position.copy(dog.position);
       dog.mesh.rotation.y = dog.yaw;
-      dog.mesh.rotation.z = dog.knockVel.length() * 0.05;
 
       if (dToPlayer < 46) {
         const targetClip =
           dog.state === 'sleep'
             ? 'Death'
-            : dog.state === 'romance_dance' || dog.state === 'yield_stop'
+            : dog.state === 'play' || dog.state === 'celebrate'
             ? 'Idle_2'
-            : dog.state === 'rival_challenge' && dog.fightPhase === 'lunge'
-            ? 'Attack'
-            : dog.state === 'rival_challenge' && dog.fightPhase === 'telegraph'
-            ? 'Idle_2_HeadLow'
             : movingSpeed > 4.5
             ? 'Gallop'
             : movingSpeed > 0.3
             ? 'Walk'
             : 'Idle';
-        this.playDogClip(dog, targetClip, dog.isPuppy ? 1.55 : movingSpeed > 4.5 ? 1.2 : 1.0);
+        this.playDogClip(dog, targetClip, movingSpeed > 4.5 ? 1.25 : 1.0);
         dog.mixer?.update(dt);
       }
     }
 
-    // Hard + smooth dog separation passes so two dogs never merge/clip into each other or humans/Chintu
+    // Dog separation passes so two dogs never overlap!
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < this.dogs.length; i++) {
         for (let j = i + 1; j < this.dogs.length; j++) {
           const a = this.dogs[i];
           const b = this.dogs[j];
-          const minSep = a.isPuppy || b.isPuppy ? 0.9 : 1.38;
           const dx = b.position.x - a.position.x;
           const dz = b.position.z - a.position.z;
           const d = Math.hypot(dx, dz);
-          if (d < minSep) {
+          if (d < 1.38) {
             const nx = d > 0.01 ? dx / d : Math.cos(i * 1.9 + j);
             const nz = d > 0.01 ? dz / d : Math.sin(i * 1.9 + j);
-            const push = (minSep - d) * 0.55;
+            const push = (1.38 - d) * 0.55;
             a.position.x = clamp(a.position.x - nx * push, -66, 66);
             a.position.z = clamp(a.position.z - nz * push, -66, 66);
             b.position.x = clamp(b.position.x + nx * push, -66, 66);
             b.position.z = clamp(b.position.z + nz * push, -66, 66);
-            if (pass === 0) {
-              if (a.state === 'roam' && Math.random() < 0.08) a.yaw += 0.9;
-              if (b.state === 'roam' && Math.random() < 0.08) b.yaw -= 0.9;
-            }
-          }
-        }
-      }
-
-      for (const dog of this.dogs) {
-        const minPlayerSep = dog.isPuppy ? 0.72 : 1.05;
-        const pdx = dog.position.x - playerPos.x;
-        const pdz = dog.position.z - playerPos.z;
-        const pd = Math.hypot(pdx, pdz);
-        if (pd < minPlayerSep) {
-          const nx = pd > 0.01 ? pdx / pd : 1;
-          const nz = pd > 0.01 ? pdz / pd : 0;
-          const push = minPlayerSep - pd;
-          dog.position.x = clamp(dog.position.x + nx * push, -66, 66);
-          dog.position.z = clamp(dog.position.z + nz * push, -66, 66);
-        }
-        for (const h of this.humans) {
-          const hdx = dog.position.x - h.position.x;
-          const hdz = dog.position.z - h.position.z;
-          const hd = Math.hypot(hdx, hdz);
-          if (hd < 0.92) {
-            const nx = hd > 0.01 ? hdx / hd : 0;
-            const nz = hd > 0.01 ? hdz / hd : 1;
-            const push = 0.92 - hd;
-            dog.position.x = clamp(dog.position.x + nx * push, -66, 66);
-            dog.position.z = clamp(dog.position.z + nz * push, -66, 66);
           }
         }
       }
     }
 
-    for (const dog of this.dogs) {
-      dog.position.y = getWalkableSurfaceY(dog.position.x, dog.position.z);
-      dog.mesh.position.copy(dog.position);
-    }
-
-    // 3. Cats
+    // 3. Cats (smooth wall perching + wandering + fish heist + sarcastic roasts!)
     for (const cat of this.cats) {
+      cat.roastCd = Math.max(0, cat.roastCd - dt);
       if (cat.speechTimer > 0) {
         cat.speechTimer -= dt;
         if (cat.speechTimer <= 0) cat.speechText = null;
       }
-
+      cat.tail.rotation.z = Math.sin(nowSec * 3.8) * 0.35;
       const dToPlayer = distXZ(cat.position.x, cat.position.z, playerPos.x, playerPos.z);
-      cat.tail.rotation.z = Math.sin(nowSec * 5) * 0.35;
 
-      if (cat.state === 'wander' && dToPlayer < 3.6) {
-        cat.state = 'flee';
-        cat.stateTimer = 4.5;
-        this.audio.playCatMeow(true);
-        cat.speechText = 'Meow?! Catch me if you can!';
-        cat.speechTimer = 2.2;
-        if (!cat.chasedCounted) {
-          cat.chasedCounted = true;
-          this.unlockCourageForFemaleDogs(`chasing ${cat.name}`);
-          this.callbacks.onCatChased(cat.id);
-        }
+      if (cat.id === 'cat_billi' && dToPlayer < 4.5 && cat.roastCd <= 0 && !cat.speechText) {
+        cat.roastCd = 14;
+        cat.speechText = pickRandom([BILLI_LINES.firstEncounter, ...BILLI_LINES.general]);
+        cat.speechTimer = 3.0;
       }
 
       let catMoveFreq = 0;
-      if (cat.state === 'flee') {
+      if (cat.state === 'steal_fish' && cat.targetPos) {
+        const dx = cat.targetPos.x - cat.position.x;
+        const dz = cat.targetPos.z - cat.position.z;
+        const dist = Math.hypot(dx, dz);
+        catMoveFreq = 11;
+        if (dist > 0.6) {
+          cat.position.x += (dx / dist) * 5.2 * dt;
+          cat.position.z += (dz / dist) * 5.2 * dt;
+          cat.yaw = lerpAngle(cat.yaw, Math.atan2(dx, dz), Math.min(1, dt * 8));
+          cat.position.y = getWalkableSurfaceY(cat.position.x, cat.position.z);
+        } else {
+          cat.state = 'flee';
+          cat.stateTimer = 4.0;
+          cat.targetPos = null;
+        }
+      } else if (cat.state === 'flee') {
         cat.stateTimer -= dt;
         const dx = cat.perchPos.x - cat.position.x;
         const dz = cat.perchPos.z - cat.position.z;
         const dist = Math.hypot(dx, dz);
+        const startGroundY = getWalkableSurfaceY(cat.position.x, cat.position.z);
         if (dist > 0.25) {
-          cat.position.x += (dx / dist) * 6.8 * dt;
-          cat.position.z += (dz / dist) * 6.8 * dt;
-          // Stay grounded on the surface until the final 1.65m leap onto the wall or bench!
-          const catGroundY = getWalkableSurfaceY(cat.position.x, cat.position.z);
-          if (dist <= 1.65) {
-            const t = 1 - Math.max(0, Math.min(1, dist / 1.65));
-            cat.position.y = catGroundY * (1 - t) + cat.perchPos.y * t + Math.sin(t * Math.PI) * 0.45;
-          } else {
-            cat.position.y = catGroundY + Math.abs(Math.sin(nowSec * 14)) * 0.04;
-            catMoveFreq = 16;
-          }
+          cat.position.x += (dx / dist) * 5.6 * dt;
+          cat.position.z += (dz / dist) * 5.6 * dt;
           cat.yaw = lerpAngle(cat.yaw, Math.atan2(dx, dz), Math.min(1, dt * 10));
-        } else {
-          cat.position.copy(cat.perchPos);
-          cat.state = 'perched';
-          cat.stateTimer = 9;
-          cat.speechText = 'Haha, dogs cannot climb!';
-          cat.speechTimer = 2.3;
+          catMoveFreq = 14;
         }
-      } else if (cat.state === 'perched') {
-        cat.position.copy(cat.perchPos);
-        cat.stateTimer -= dt;
-        cat.yaw = lerpAngle(
-          cat.yaw,
-          Math.atan2(playerPos.x - cat.position.x, playerPos.z - cat.position.z),
-          Math.min(1, dt * 4)
-        );
-        if (cat.stateTimer <= 0 && dToPlayer > 8) {
+        cat.position.y =
+          dist < 1.8
+            ? THREE.MathUtils.lerp(cat.position.y, cat.perchPos.y, Math.min(1, dt * 8))
+            : THREE.MathUtils.lerp(cat.position.y, startGroundY, Math.min(1, dt * 10));
+
+        if (cat.stateTimer <= 0 && dToPlayer > 7.5) {
           cat.state = 'wander';
           cat.chasedCounted = false;
         }
       } else {
-        const distPerch = distXZ(cat.position.x, cat.position.z, cat.perchPos.x, cat.perchPos.z);
-        const targetX = cat.homePos.x + Math.sin(nowSec * 0.6 + cat.homePos.z) * 1.8;
-        const targetZ = cat.homePos.z + Math.cos(nowSec * 0.45 + cat.homePos.x) * 0.9;
+        const targetX = cat.homePos.x + Math.sin(nowSec * 0.55 + cat.homePos.z) * 1.6;
+        const targetZ = cat.homePos.z + Math.cos(nowSec * 0.45 + cat.homePos.x) * 1.0;
         const dx = targetX - cat.position.x;
         const dz = targetZ - cat.position.z;
         const dist = Math.hypot(dx, dz);
-        if (dist > 0.12) {
-          const spd = dist > 2.4 ? 3.4 : 1.55;
-          cat.position.x += (dx / dist) * spd * dt;
-          cat.position.z += (dz / dist) * spd * dt;
-          cat.yaw = lerpAngle(cat.yaw, Math.atan2(dx, dz), Math.min(1, dt * 6));
-          catMoveFreq = dist > 2.4 ? 11 : 6;
+        if (dist > 0.15) {
+          cat.position.x += (dx / dist) * 1.5 * dt;
+          cat.position.z += (dz / dist) * 1.5 * dt;
+          cat.yaw = lerpAngle(cat.yaw, Math.atan2(dx, dz), Math.min(1, dt * 5));
+          catMoveFreq = 6;
         }
-        // Hop smoothly off perch onto ground, never float in mid-air
-        const catGroundY = getWalkableSurfaceY(cat.position.x, cat.position.z);
-        if (distPerch < 1.5 && cat.position.y > catGroundY + 0.02) {
-          const t = Math.min(1, distPerch / 1.5);
-          cat.position.y = cat.perchPos.y * (1 - t) + catGroundY * t + Math.sin(t * Math.PI) * 0.25;
-        } else {
-          cat.position.y = catGroundY;
-        }
+        cat.position.y = getWalkableSurfaceY(cat.position.x, cat.position.z);
       }
 
       if (catMoveFreq > 0) {
@@ -2085,63 +2130,54 @@ export class NPCManager {
       } else {
         for (const l of cat.legs) l.rotation.x *= 0.85;
       }
-
       cat.mesh.position.copy(cat.position);
       cat.mesh.rotation.y = cat.yaw;
     }
 
-    // 4. Cow (grazing or blocking MG Bazaar Road during funny scene!)
+    // 4. Lakshmi the Cow
     if (this.cow) {
       this.cow.mooCd = Math.max(0, this.cow.mooCd - dt);
+      this.cow.dialogueCd = Math.max(0, this.cow.dialogueCd - dt);
       if (this.cow.speechTimer > 0) {
         this.cow.speechTimer -= dt;
         if (this.cow.speechTimer <= 0) this.cow.speechText = null;
       }
 
-      if (this.cow.state === 'roadblock') {
+      let tgt: THREE.Vector3 | null = null;
+      if (this.cow.state === 'gate_block') tgt = this.cow.gatePos;
+      else if (this.cow.state === 'roadblock') {
         this.cow.stateTimer -= dt;
-        const dx = this.cow.roadPos.x - this.cow.pos.x;
-        const dz = this.cow.roadPos.z - this.cow.pos.z;
+        tgt = this.cow.roadPos;
+        if (this.cow.stateTimer <= 0) {
+          this.cow.state = 'return';
+          this.cow.speechText = LAKSHMI_LINES.grazing;
+          this.cow.speechTimer = 3.0;
+        }
+      } else if (this.cow.state === 'move_to_snack') tgt = this.cow.snackPos;
+      else if (this.cow.state === 'return') tgt = this.cow.homePos;
+
+      if (tgt) {
+        const dx = tgt.x - this.cow.pos.x;
+        const dz = tgt.z - this.cow.pos.z;
         const dist = Math.hypot(dx, dz);
         if (dist > 0.35) {
           this.cow.pos.x += (dx / dist) * 2.1 * dt;
           this.cow.pos.z += (dz / dist) * 2.1 * dt;
           this.cow.yaw = lerpAngle(this.cow.yaw, Math.atan2(dx, dz), Math.min(1, dt * 4));
-        } else if (this.cow.walkAction && this.cow.idleAction && this.cow.walkAction.isRunning()) {
-          this.cow.walkAction.stop();
-          this.cow.idleAction.play();
-        }
-        if (this.cow.stateTimer <= 0) {
-          this.cow.state = 'return';
-          this.cow.speechText = 'Okay, okay, moving for the auto...';
-          this.cow.speechTimer = 2.6;
-          if (this.cow.walkAction && this.cow.idleAction) {
-            this.cow.idleAction.stop();
-            this.cow.walkAction.play();
-          }
-        }
-      } else if (this.cow.state === 'return') {
-        const dx = this.cow.homePos.x - this.cow.pos.x;
-        const dz = this.cow.homePos.z - this.cow.pos.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.3) {
-          this.cow.pos.x += (dx / dist) * 2.1 * dt;
-          this.cow.pos.z += (dz / dist) * 2.1 * dt;
-          this.cow.yaw = lerpAngle(this.cow.yaw, Math.atan2(dx, dz), Math.min(1, dt * 4));
         } else {
-          this.cow.state = 'graze';
-          if (this.cow.walkAction && this.cow.idleAction) {
+          if (this.cow.state === 'return') this.cow.state = 'graze';
+          if (this.cow.walkAction && this.cow.idleAction && this.cow.walkAction.isRunning()) {
             this.cow.walkAction.stop();
             this.cow.idleAction.play();
           }
         }
       }
-
       this.cow.pos.y = getWalkableSurfaceY(this.cow.pos.x, this.cow.pos.z);
       this.cow.mesh.position.copy(this.cow.pos);
       this.cow.mesh.rotation.y = this.cow.yaw;
-      const d = distXZ(this.cow.pos.x, this.cow.pos.z, playerPos.x, playerPos.z);
-      if (d < 45) this.cow.mixer?.update(dt);
+      if (distXZ(this.cow.pos.x, this.cow.pos.z, playerPos.x, playerPos.z) < 45) {
+        this.cow.mixer?.update(dt);
+      }
     }
 
     // 5. Pigeons
@@ -2165,7 +2201,6 @@ export class NPCManager {
         }
         p.wingL.rotation.z = Math.sin(nowSec * 30 + p.phase) * 0.8;
         p.wingR.rotation.z = -p.wingL.rotation.z;
-
         if (p.flyTimer <= 0) {
           p.flying = false;
           p.position.copy(p.homePos);
@@ -2191,68 +2226,44 @@ export class NPCManager {
   }
 
   private animateHumanBones(h: HumanNpc, dt: number, moving: boolean, state: HumanState): void {
-    const rate = state === 'chase' || state === 'flee' ? 14 : 6.5;
+    const rate = state === 'chase' ? 14 : state === 'celebrate' ? 10 : 6.5;
     h.animTime += dt * rate;
     const s = moving ? Math.sin(h.animTime) : 0;
 
-    this.applyBoneOffset(h.bones.legL, 0, 0, s * (state === 'chase' || state === 'flee' ? 0.55 : 0.35));
-    this.applyBoneOffset(h.bones.legR, 0, 0, -s * (state === 'chase' || state === 'flee' ? 0.55 : 0.35));
+    this.applyBoneOffset(h.bones.legL, 0, 0, s * (state === 'chase' ? 0.55 : 0.35));
+    this.applyBoneOffset(h.bones.legR, 0, 0, -s * (state === 'chase' ? 0.55 : 0.35));
 
     const downX = -1.25;
-    if (state === 'beat') {
-      const slam = Math.sin((0.6 - h.stateTimer) * 14) * 1.1;
-      this.applyBoneOffset(h.bones.armL, downX + 0.3, -0.35, 0);
-      this.applyBoneOffset(h.bones.armR, -0.3 + slam, 0.4, 0);
-      this.applyBoneOffset(h.bones.torso, 0.25, 0, 0);
-    } else if (state === 'flee') {
-      this.applyBoneOffset(h.bones.armL, 0.35 + s * 0.4, 0.4, 0);
-      this.applyBoneOffset(h.bones.armR, 0.35 - s * 0.4, -0.4, 0);
-      this.applyBoneOffset(h.bones.torso, 0.22, 0, 0);
-    } else if (state === 'toss') {
+    if (state === 'celebrate') {
+      const wave = Math.sin(h.animTime) * 0.45;
+      this.applyBoneOffset(h.bones.armL, -0.35 + wave, 0.35, 0);
+      this.applyBoneOffset(h.bones.armR, -0.35 - wave, -0.35, 0);
+      this.applyBoneOffset(h.bones.torso, Math.sin(h.animTime * 0.5) * 0.08, 0, 0);
+    } else if (state === 'tired') {
+      this.applyBoneOffset(h.bones.armL, downX + 0.35, -0.15, 0);
+      this.applyBoneOffset(h.bones.armR, downX + 0.35, 0.15, 0);
+      this.applyBoneOffset(h.bones.torso, 0.42, 0, 0);
+    } else if (state === 'friendly') {
+      this.applyBoneOffset(h.bones.torso, 0.15, 0, 0);
       this.applyBoneOffset(h.bones.armL, downX, 0, 0);
-      this.applyBoneOffset(h.bones.armR, -0.25, -0.85, 0);
-      this.applyBoneOffset(h.bones.torso, -0.1, 0, 0);
+      this.applyBoneOffset(h.bones.armR, downX + 0.75, -0.3 + Math.sin(performance.now() * 0.01) * 0.2, 0);
     } else if (state === 'chase') {
       this.applyBoneOffset(h.bones.armL, downX + 0.35, s * 0.75, 0);
-      this.applyBoneOffset(h.bones.armR, downX + 0.75, -s * 0.65, 0);
+      this.applyBoneOffset(h.bones.armR, downX + 0.65, -s * 0.65, 0);
       this.applyBoneOffset(h.bones.torso, 0.18, 0, 0);
-    } else if (state === 'stunned') {
-      this.applyBoneOffset(h.bones.armL, downX + 0.45, -0.3, 0);
-      this.applyBoneOffset(h.bones.armR, downX + 0.45, 0.3, 0);
-      this.applyBoneOffset(h.bones.torso, 0.35, 0, Math.sin(performance.now() * 0.025) * 0.15);
-    } else if (state === 'startled') {
+    } else if (state === 'startled' || state === 'annoyed') {
       this.applyBoneOffset(h.bones.armL, -0.25, 0.35, 0);
       this.applyBoneOffset(h.bones.armR, -0.25, -0.35, 0);
-      this.applyBoneOffset(h.bones.torso, -0.1, 0, 0);
-    } else if (state === 'petting') {
-      this.applyBoneOffset(h.bones.torso, 0.25, 0, 0);
-      this.applyBoneOffset(h.bones.armL, downX, 0, 0);
-      this.applyBoneOffset(h.bones.armR, downX + 0.75, -0.35 + Math.sin(performance.now() * 0.012) * 0.2, 0);
-    } else if (state === 'yield') {
-      this.applyBoneOffset(h.bones.torso, 0, 0, 0);
-      this.applyBoneOffset(h.bones.armL, downX + 0.15, 0.2, 0);
-      this.applyBoneOffset(h.bones.armR, downX + 0.15, -0.2, 0);
+      this.applyBoneOffset(h.bones.torso, -0.08, 0, 0);
+    } else if (state === 'talking') {
+      const gesture = Math.sin(performance.now() * 0.005 + h.animTime) * 0.22;
+      this.applyBoneOffset(h.bones.armL, downX + 0.4 + gesture, 0.15, 0);
+      this.applyBoneOffset(h.bones.armR, downX + 0.4 - gesture, -0.15, 0);
+      this.applyBoneOffset(h.bones.torso, 0.04, 0, 0);
     } else {
       this.applyBoneOffset(h.bones.torso, 0, 0, 0);
       this.applyBoneOffset(h.bones.armL, downX, -s * 0.38, 0);
       this.applyBoneOffset(h.bones.armR, downX, s * 0.38, 0);
     }
-  }
-
-  private playDogClip(dog: DogNpc, key: string, speed: number): void {
-    const next = dog.actions.get(key) ?? dog.actions.get('Idle');
-    if (!next) return;
-    next.setEffectiveTimeScale(speed);
-    if (dog.currentClip === key) return;
-    const prev = dog.actions.get(dog.currentClip);
-    if (key === 'Death') {
-      next.setLoop(THREE.LoopOnce, 1);
-      next.clampWhenFinished = true;
-    } else {
-      next.setLoop(THREE.LoopRepeat, Infinity);
-    }
-    next.reset().play();
-    if (prev && prev !== next) prev.crossFadeTo(next, 0.2, false);
-    dog.currentClip = key;
   }
 }

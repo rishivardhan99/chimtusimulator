@@ -5,7 +5,7 @@ export interface DynamicPropBody {
   id: string;
   mesh: THREE.Object3D;
   body: RAPIER.RigidBody;
-  kind: 'bucket' | 'bottle' | 'box' | 'chair' | 'ball' | 'trashcan' | 'slipper';
+  kind: 'bucket' | 'bottle' | 'box' | 'chair' | 'ball' | 'trashcan' | 'slipper' | 'basket' | 'produce';
   knockedOver: boolean;
   initialY: number;
   onKnockOver?: () => void;

@@ -1,4 +1,4 @@
-import { ArrowUp, Hand, Smile, Sparkles, Swords, Volume2, X } from 'lucide-react';
+import { ArrowUp, Hand, HeartHandshake, Smile, Sparkles, Volume2, X } from 'lucide-react';
 import React, { useMemo, useRef, useState } from 'react';
 import { DogEmote } from '../../types/game';
 
@@ -11,7 +11,7 @@ interface MobileControlsProps {
       | 'interact'
       | 'drop'
       | 'bark'
-      | 'bite'
+      | 'play'
       | 'mark'
       | 'howl'
       | 'sniff'
@@ -54,7 +54,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
       | 'interact'
       | 'drop'
       | 'bark'
-      | 'bite'
+      | 'play'
       | 'mark'
       | 'howl'
       | 'sniff'
@@ -140,11 +140,11 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const actLabel = useMemo(() => {
     if (!interactPrompt) return 'ACT';
     const low = interactPrompt.toLowerCase();
-    if (low.includes('mate')) return 'MATE';
+    if (low.includes('befriend')) return 'FRIEND';
+    if (low.includes('hide')) return 'HIDE';
     if (low.includes('steal') || low.includes('snatch')) return 'STEAL';
     if (low.includes('eat')) return 'EAT';
     if (low.includes('raid')) return 'RAID';
-    if (low.includes('connect')) return 'JOIN';
     if (low.includes('dig')) return 'DIG';
     if (low.includes('drink')) return 'DRINK';
     if (low.includes('pick')) return 'GRAB';
@@ -154,8 +154,10 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const emotes: { id: DogEmote; emoji: string; label: string }[] = [
     { id: 'beg', emoji: '🙏', label: 'Beg' },
     { id: 'sleep', emoji: '😴', label: 'Nap' },
+    { id: 'sit', emoji: '🪑', label: 'Sit' },
+    { id: 'play', emoji: '🐾', label: 'Play' },
     { id: 'roll', emoji: '🔄', label: 'Roll' },
-    { id: 'scratch', emoji: '🐾', label: 'Scratch' },
+    { id: 'scratch', emoji: '🦴', label: 'Scratch' },
     { id: 'shake', emoji: '💦', label: 'Shake' },
     { id: 'dig', emoji: '🕳️', label: 'Dig' },
   ];
@@ -393,13 +395,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
           pointerEvents: 'none',
         }}
       >
-        {/* Main Primary ATTACK / BITE Button */}
+        {/* Main Primary PLAY BOW Button */}
         <button
           onTouchStart={(e) => {
             e.stopPropagation();
-            fireInstant('bite', true);
+            fireInstant('play', true);
           }}
-          onClick={() => fireInstant('bite', false)}
+          onClick={() => fireInstant('play', false)}
           style={{
             ...circleBtn,
             pointerEvents: 'auto',
@@ -408,13 +410,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             bottom: 0,
             width: 68,
             height: 68,
-            background: 'linear-gradient(160deg, #ff7043, #d32f2f)',
+            background: 'linear-gradient(160deg, #66bb6a, #2e7d32)',
             color: '#fff6e3',
             fontSize: 10,
           }}
         >
-          <Swords size={22} />
-          <span>ATTACK</span>
+          <HeartHandshake size={22} />
+          <span>PLAY</span>
         </button>
 
         {/* BARK Button */}

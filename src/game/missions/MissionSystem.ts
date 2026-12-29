@@ -1,12 +1,25 @@
-import { ACHIEVEMENTS, COAT_OPTIONS, COLLAR_OPTIONS, getRankForRep } from '../../data/comedy';
+import {
+  ACHIEVEMENTS,
+  COAT_OPTIONS,
+  COLLAR_OPTIONS,
+  HAT_OPTIONS,
+  SLEEP_POSE_OPTIONS,
+  getRankForRep,
+} from '../../data/comedy';
 import { MISSIONS, STORY_CHAPTERS } from '../../data/missions';
-import { BannerMessage, MissionProgress, SaveData } from '../../types/game';
+import {
+  BannerMessage,
+  MissionProgress,
+  ProgressionCategory,
+  SaveData,
+  SubtitleCue,
+} from '../../types/game';
 import { AudioManager } from '../audio/AudioManager';
 
 export class MissionSystem {
   public save: SaveData;
   public banner: BannerMessage | null = null;
-  public subtitle: string | null = null;
+  public subtitle: SubtitleCue | null = null;
   private bannerCounter = 1;
   private bannerTimer = 0;
   private subtitleTimer = 0;
@@ -18,14 +31,38 @@ export class MissionSystem {
     this.audio = audio;
   }
 
-  public showBanner(title: string, body: string, kind: BannerMessage['kind'], dur = 4.2): void {
+  public showBanner(
+    title: string,
+    body: string,
+    kind: BannerMessage['kind'],
+    dur = 4.2,
+  ): void {
     this.banner = { id: this.bannerCounter++, title, body, kind };
     this.bannerTimer = dur;
   }
 
-  public showSubtitle(text: string, dur = 3.2): void {
-    this.subtitle = text;
+  public showSubtitle(
+    cue: SubtitleCue | string,
+    dur = 3.4,
+  ): void {
+    const normalized: SubtitleCue =
+      typeof cue === 'string'
+        ? { speaker: 'Chintupuram', text: cue, mood: 'funny', priority: 1 }
+        : cue;
+
+    if (
+      this.subtitle &&
+      this.subtitleTimer > 0.25 &&
+      normalized.priority < this.subtitle.priority
+    ) {
+      return;
+    }
+
+    this.subtitle = normalized;
     this.subtitleTimer = dur;
+    if (normalized.priority >= 2) {
+      this.audio.duckMusic(Math.min(2.6, dur * 0.7));
+    }
   }
 
   public updateTimers(dt: number): void {
@@ -45,6 +82,17 @@ export class MissionSystem {
     }
   }
 
+  public addCategoryPoints(category: ProgressionCategory, points: number): void {
+    this.save.categories[category] = Math.max(0, (this.save.categories[category] ?? 0) + points);
+  }
+
+  public recordActivityBest(activityId: string, value: number): void {
+    const prev = this.save.activityBests[activityId] ?? 0;
+    if (value > prev) {
+      this.save.activityBests[activityId] = value;
+    }
+  }
+
   public addProgress(missionId: string, amount = 1): void {
     const m: MissionProgress | undefined = this.save.missions[missionId];
     const def = MISSIONS.find((d) => d.id === missionId);
@@ -54,24 +102,34 @@ export class MissionSystem {
     if (m.progress >= m.target) {
       m.completed = true;
       this.save.mischiefXp += def.rewardXp;
+      this.addCategoryPoints(def.category, def.rewardRep);
       this.addReputation(def.rewardRep);
       this.audio.playMissionComplete();
+      this.audio.triggerCelebrationMusic(6.5);
       this.showBanner(`Mission Complete: ${def.title}`, def.completionLine, 'mission', 4.8);
 
-      // Advance Story Chapter if this mission matches current story chapter!
       const chap = STORY_CHAPTERS.find((c) => c.missionId === missionId);
       if (chap && this.save.storyChapter <= chap.chapter) {
         this.save.storyChapter = chap.chapter + 1;
         const nextChap = STORY_CHAPTERS.find((c) => c.chapter === this.save.storyChapter);
         if (nextChap) {
           this.save.activeMissionId = nextChap.missionId;
-          this.showSubtitle(`${nextChap.title}: ${nextChap.introLine}`, 5.5);
+          this.showSubtitle(
+            {
+              speaker: nextChap.speaker,
+              text: `${nextChap.title}: ${nextChap.introLine}`,
+              mood: 'funny',
+              priority: 4,
+            },
+            5.2,
+          );
           this.onChapterAdvanced?.(nextChap.chapter);
           return;
         }
-        // Completed the final Chapter 6 story mission -> Epilogue!
+        // Completed Chapter 10 -> Epilogue Chief Happiness Officer!
         if (chap.chapter === STORY_CHAPTERS[STORY_CHAPTERS.length - 1].chapter) {
-          this.onChapterAdvanced?.(7);
+          this.unlockAchievement('gully_king');
+          this.onChapterAdvanced?.(11);
         }
       }
 
@@ -82,9 +140,12 @@ export class MissionSystem {
     }
   }
 
-  public addReputation(rep: number): void {
+  public addReputation(rep: number, category?: ProgressionCategory): void {
     const oldRank = getRankForRep(this.save.reputation).title;
     this.save.reputation += rep;
+    if (category) {
+      this.addCategoryPoints(category, Math.max(4, Math.round(rep * 0.8)));
+    }
     const newRank = getRankForRep(this.save.reputation).title;
     if (newRank !== oldRank) {
       this.showBanner(`Rank Up: ${newRank}!`, 'Chintupuram whispers your legendary name!', 'unlock', 4.2);
@@ -93,7 +154,12 @@ export class MissionSystem {
       }
     }
 
-    for (const c of [...COAT_OPTIONS, ...COLLAR_OPTIONS]) {
+    for (const c of [
+      ...COAT_OPTIONS,
+      ...COLLAR_OPTIONS,
+      ...HAT_OPTIONS,
+      ...SLEEP_POSE_OPTIONS,
+    ]) {
       if (this.save.reputation >= c.unlockRep && !this.save.unlockedCosmetics.includes(c.id)) {
         this.save.unlockedCosmetics.push(c.id);
       }
@@ -105,6 +171,7 @@ export class MissionSystem {
     const def = ACHIEVEMENTS.find((a) => a.id === id);
     if (!def) return;
     this.save.unlockedAchievements.push(id);
+    this.addCategoryPoints(def.category, 25);
     this.addReputation(15);
     this.showBanner(`${def.icon} ${def.title}`, def.description, 'achievement', 4.0);
   }
@@ -114,9 +181,12 @@ export class MissionSystem {
     if (s.chickenStolen >= 1) this.unlockAchievement('chicken_criminal');
     if (s.slippersStolen >= 2) this.unlockAchievement('slipper_thief');
     if (s.trashRaided >= 3) this.unlockAchievement('trash_raider');
-    if (s.bucketsKnocked >= 5) this.unlockAchievement('certified_menace');
+    if (s.bucketsKnocked + s.basketsScattered >= 4) this.unlockAchievement('certified_menace');
     if (s.chasesEscaped >= 1) this.unlockAchievement('watchman_enemy');
-    if (s.puppiesRaised >= 1) this.unlockAchievement('pack_leader');
-    if (s.autosHonked >= 1) this.unlockAchievement('zero_bark_chaos');
+    if (s.dogsBefriended >= 2) this.unlockAchievement('pack_diplomat');
+    if (s.napsTaken >= 3) this.unlockAchievement('unbothered_napper');
+    if (s.basketsScattered >= 2) this.unlockAchievement('tomato_ipl');
+    if (s.racesWon >= 1) this.unlockAchievement('gully_champion');
+    if (this.save.catBefriended) this.unlockAchievement('cat_approved');
   }
 }

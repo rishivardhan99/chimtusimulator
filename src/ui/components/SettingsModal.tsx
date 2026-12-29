@@ -52,13 +52,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             step={0.05}
             onChange={(v) => update('masterVolume', v)}
           />
+          <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 800 }}>
+            <span>Background Soundtrack</span>
+            <input
+              type="checkbox"
+              checked={settings.musicEnabled}
+              onChange={(e) => update('musicEnabled', e.target.checked)}
+              style={{ width: 20, height: 20, accentColor: '#f2a900' }}
+            />
+          </label>
+          {settings.musicEnabled && (
+            <SliderRow
+              label={`Music Volume (${Math.round(settings.musicVolume * 100)}%)`}
+              value={settings.musicVolume}
+              min={0}
+              max={1}
+              step={0.05}
+              onChange={(v) => update('musicVolume', v)}
+            />
+          )}
           <SliderRow
-            label={`Music Volume (${Math.round(settings.musicVolume * 100)}%)`}
-            value={settings.musicVolume}
+            label={`Street Ambience (${Math.round(settings.ambientVolume * 100)}%)`}
+            value={settings.ambientVolume}
             min={0}
             max={1}
             step={0.05}
-            onChange={(v) => update('musicVolume', v)}
+            onChange={(v) => update('ambientVolume', v)}
           />
           <SliderRow
             label={`Sound Effects (${Math.round(settings.sfxVolume * 100)}%)`}
@@ -67,6 +86,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             max={1}
             step={0.05}
             onChange={(v) => update('sfxVolume', v)}
+          />
+          <SliderRow
+            label={`Reaction Cue Volume (${Math.round(settings.dialogueVolume * 100)}%)`}
+            value={settings.dialogueVolume}
+            min={0}
+            max={1}
+            step={0.05}
+            onChange={(v) => update('dialogueVolume', v)}
           />
           <SliderRow
             label={`Camera Sensitivity (${settings.cameraSensitivity.toFixed(1)}x)`}

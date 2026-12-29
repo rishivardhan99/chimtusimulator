@@ -26,12 +26,15 @@ export class ChintuController {
   public hunger = 80;
   public stamina = 100;
   public isWet = false;
+  public isDirty = false;
   public wetTimer = 0;
   public sniffTimer = 0;
   public isSneaking = false;
   public grounded = true;
   public damageFlash = 0;
   public isKnockedOut = false;
+  private sleepPoseId: DogCosmetics['sleepPoseId'] = 'curl';
+  private raceBoostTimer = 0;
 
   private mixer: THREE.AnimationMixer | null = null;
   private actions = new Map<string, THREE.AnimationAction>();
@@ -51,6 +54,9 @@ export class ChintuController {
   private mouthSocket = new THREE.Group();
   private collarMesh: THREE.Group | null = null;
   private crownMesh: THREE.Object3D | null = null;
+  private hatTopiMesh: THREE.Group | null = null;
+  private hatFlowerMesh: THREE.Group | null = null;
+  private hatOfficerMesh: THREE.Group | null = null;
   private carriedVisual: CarriedVisual | null = null;
   private contactShadow: THREE.Mesh;
   private barkRing: THREE.Mesh;
@@ -200,35 +206,99 @@ export class ChintuController {
     this.crownMesh = crown.scene;
     this.crownMesh.position.set(0, 0.72, 0.25);
     this.modelPivot.add(this.crownMesh);
+
+    // Unlockable goofy comedic Hats!
+    const topi = new THREE.Group();
+    const capDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.115, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      new THREE.MeshStandardMaterial({ color: 0x1976d2, roughness: 0.65 })
+    );
+    const capBrim = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.02, 0.12),
+      new THREE.MeshStandardMaterial({ color: 0xffc107, roughness: 0.6 })
+    );
+    capBrim.position.set(0, 0.01, 0.1);
+    topi.add(capDome, capBrim);
+    topi.position.set(0, 0.65, 0.26);
+    this.hatTopiMesh = topi;
+    this.modelPivot.add(topi);
+
+    const garland = new THREE.Group();
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const pet = new THREE.Mesh(
+        new THREE.SphereGeometry(0.036, 6, 6),
+        new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? 0xffca28 : 0xff7043, roughness: 0.5 })
+      );
+      pet.position.set(Math.cos(a) * 0.095, 0, Math.sin(a) * 0.095);
+      garland.add(pet);
+    }
+    garland.position.set(0, 0.66, 0.25);
+    this.hatFlowerMesh = garland;
+    this.modelPivot.add(garland);
+
+    const offHat = new THREE.Group();
+    const offBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.12, 0.1, 0.06, 12),
+      new THREE.MeshStandardMaterial({ color: 0x5d4037, roughness: 0.55 })
+    );
+    const badge = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.04, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0xffd54f, metalness: 0.7, roughness: 0.25 })
+    );
+    badge.position.set(0, 0.02, 0.105);
+    offHat.add(offBase, badge);
+    offHat.position.set(0, 0.67, 0.26);
+    this.hatOfficerMesh = offHat;
+    this.modelPivot.add(offHat);
   }
 
   public applyCosmetics(cosmetics: DogCosmetics): void {
+    this.sleepPoseId = cosmetics.sleepPoseId ?? 'curl';
     const coatDef = COAT_OPTIONS.find((c) => c.id === cosmetics.coatId) ?? COAT_OPTIONS[0];
-    const targetColor = new THREE.Color(coatDef.color);
+    const targetColor = new THREE.Color(coatDef.bodyHex);
+    const bellyColor = new THREE.Color(coatDef.bellyHex);
     for (const mat of this.coatMaterials) {
       const hsl = { h: 0, s: 0, l: 0 };
       mat.color.getHSL(hsl);
-      if (hsl.l > 0.78) {
-        mat.color.set('#f5e6cf');
+      if (hsl.l > 0.74) {
+        mat.color.copy(bellyColor);
       } else {
         mat.color.copy(targetColor);
+      }
+      if (this.isDirty) {
+        mat.color.lerp(new THREE.Color('#4e342e'), 0.48);
       }
     }
 
     if (this.collarMesh) {
-      const visibleCollar =
-        cosmetics.collarId === 'red_desi' || cosmetics.collarId === 'turmeric_bandana';
+      const visibleCollar = cosmetics.collarId !== 'none';
       this.collarMesh.visible = visibleCollar;
       const ring = this.collarMesh.children[0] as THREE.Mesh | undefined;
       if (ring && (ring.material as THREE.MeshStandardMaterial).color) {
-        (ring.material as THREE.MeshStandardMaterial).color.set(
-          cosmetics.collarId === 'turmeric_bandana' ? '#f2a900' : '#d32f2f'
-        );
+        const hex =
+          cosmetics.collarId === 'turmeric_bandana'
+            ? '#f2a900'
+            : cosmetics.collarId === 'chai_tag'
+            ? '#d4af37'
+            : cosmetics.collarId === 'royal_crown'
+            ? '#ff8f00'
+            : '#d32f2f';
+        (ring.material as THREE.MeshStandardMaterial).color.set(hex);
       }
     }
 
     if (this.crownMesh) {
       this.crownMesh.visible = cosmetics.collarId === 'royal_crown';
+    }
+    if (this.hatTopiMesh) {
+      this.hatTopiMesh.visible = cosmetics.hatId === 'topi_cap';
+    }
+    if (this.hatFlowerMesh) {
+      this.hatFlowerMesh.visible = cosmetics.hatId === 'flower_garland';
+    }
+    if (this.hatOfficerMesh) {
+      this.hatOfficerMesh.visible = cosmetics.hatId === 'officer_hat';
     }
   }
 
@@ -287,17 +357,45 @@ export class ChintuController {
     this.playClip('Attack', 0.05, 2.0);
   }
 
-  public triggerBite(): void {
+  public triggerPlay(): void {
     this.persistentEmote = null;
-    this.timedState = 'bark';
-    this.actionTimer = 0.36;
+    this.timedState = 'play';
+    this.actionTimer = 0.7;
+    this.wagBoost = 2.8;
     this.knockbackVel.set(
-      Math.sin(this.facingYaw) * 7.2,
+      Math.sin(this.facingYaw) * 5.2,
       0,
-      Math.cos(this.facingYaw) * 7.2
+      Math.cos(this.facingYaw) * 5.2
     );
-    this.audio.playBiteSnap();
-    this.playClip('Attack', 0.04, 2.3);
+    this.audio.playPlayfulYip();
+    this.playClip('Idle_2', 0.08, 1.8);
+  }
+
+  public triggerStartleHop(fromPos?: THREE.Vector3): void {
+    this.persistentEmote = null;
+    this.timedState = 'startled';
+    this.actionTimer = 0.55;
+    this.damageFlash = 0.45;
+    this.verticalVel = 3.2;
+    this.audio.playWhine();
+    if (fromPos) {
+      const dx = this.position.x - fromPos.x;
+      const dz = this.position.z - fromPos.z;
+      const d = Math.max(0.1, Math.hypot(dx, dz));
+      this.knockbackVel.set((dx / d) * 6.5, 0, (dz / d) * 6.5);
+    }
+  }
+
+  public triggerRaceBoost(): void {
+    this.raceBoostTimer = 2.2;
+    this.stamina = Math.max(this.stamina, 90);
+    this.wagBoost = 2.0;
+  }
+
+  public setDirty(dirty: boolean, cosmetics: DogCosmetics): void {
+    if (this.isDirty === dirty) return;
+    this.isDirty = dirty;
+    this.applyCosmetics(cosmetics);
   }
 
   public triggerMark(): void {
@@ -333,8 +431,8 @@ export class ChintuController {
   }
 
   public triggerEmote(emote: DogEmote): void {
-    if (emote === 'sleep') {
-      this.persistentEmote = this.persistentEmote === 'sleep' ? null : 'sleep';
+    if (emote === 'sleep' || emote === 'sit') {
+      this.persistentEmote = this.persistentEmote === emote ? null : emote;
       this.timedState = null;
       return;
     }
@@ -344,6 +442,8 @@ export class ChintuController {
       this.timedState = 'beg';
       this.actionTimer = 2.2;
       this.audio.playWhine();
+    } else if (emote === 'play') {
+      this.triggerPlay();
     } else if (emote === 'roll') {
       this.timedState = 'roll';
       this.actionTimer = 1.4;
@@ -542,6 +642,7 @@ export class ChintuController {
 
   private resolveAnimState(): DogAnimState {
     if (this.persistentEmote === 'sleep') return 'sleep';
+    if (this.persistentEmote === 'sit') return 'sit';
     if (!this.grounded && this.verticalVel > -8) return 'jump';
     if (this.timedState) return this.timedState;
     if (this.isSneaking && this.horizontalSpeed > 0.4) return 'sneak';
@@ -558,7 +659,7 @@ export class ChintuController {
   private driveAnimation(dt: number): void {
     switch (this.animState) {
       case 'sprint':
-        this.playClip('Gallop', 0.1, 1.45);
+        this.playClip('Gallop', 0.1, this.raceBoostTimer > 0 ? 1.75 : 1.45);
         break;
       case 'run':
         this.playClip('Gallop', 0.12, 1.05);
@@ -594,6 +695,8 @@ export class ChintuController {
         this.playClip('Idle_HitReact_Left', 0.05, 1.4);
         break;
       case 'beg':
+      case 'sit':
+      case 'play':
       case 'scratch':
       case 'wag':
       case 'howl':
@@ -609,7 +712,8 @@ export class ChintuController {
     this.applyProceduralBones(dt, this.animState);
   }
 
-  private applyProceduralBones(_dt: number, state: DogAnimState): void {
+  private applyProceduralBones(dt: number, state: DogAnimState): void {
+    this.raceBoostTimer = Math.max(0, this.raceBoostTimer - dt);
     this.modelPivot.rotation.z = 0;
     this.modelPivot.rotation.x = 0;
     this.modelPivot.scale.set(1, 1, 1);
@@ -629,6 +733,15 @@ export class ChintuController {
       if (this.bones.head) this.bones.head.rotation.x -= 0.45;
     } else if (state === 'bark') {
       if (this.bones.head) this.bones.head.rotation.x -= Math.sin(t * 26) * 0.25;
+    } else if (state === 'sit') {
+      this.modelPivot.rotation.x = -0.26;
+      this.modelPivot.position.y = -0.02;
+      if (this.bones.head) this.bones.head.rotation.x += 0.22;
+    } else if (state === 'play') {
+      this.modelPivot.rotation.x = 0.28;
+      this.modelPivot.position.y = 0.02;
+      if (this.bones.frontLegL) this.bones.frontLegL.rotation.x -= 0.35;
+      if (this.bones.frontLegR) this.bones.frontLegR.rotation.x -= 0.35;
     } else if (state === 'beg') {
       this.modelPivot.rotation.x = -0.48;
       this.modelPivot.position.y = 0.08;
@@ -653,13 +766,21 @@ export class ChintuController {
         this.bones.head.rotation.x += 0.25;
       }
     } else if (state === 'sleep') {
-      this.modelPivot.position.y = -0.05;
-      this.modelPivot.scale.set(1.06, 0.85, 0.96);
+      if (this.sleepPoseId === 'belly_up') {
+        this.modelPivot.rotation.z = Math.PI;
+        this.modelPivot.position.y = 0.22;
+      } else if (this.sleepPoseId === 'king_stretch') {
+        this.modelPivot.scale.set(1.16, 0.72, 1.16);
+        this.modelPivot.position.y = -0.04;
+      } else {
+        this.modelPivot.position.y = -0.05;
+        this.modelPivot.scale.set(1.06, 0.85, 0.96);
+      }
     } else {
       this.modelPivot.position.y = 0;
     }
 
-    if (state !== 'beg' && state !== 'roll' && state !== 'sleep') {
+    if (state !== 'beg' && state !== 'roll' && state !== 'sleep' && state !== 'sit' && state !== 'play') {
       this.modelPivot.position.y = 0;
     }
 

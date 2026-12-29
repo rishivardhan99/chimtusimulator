@@ -1,13 +1,21 @@
-import { CheckCircle2, Lock, MapPin, Shirt, Trophy, X } from 'lucide-react';
+import { CheckCircle2, Compass, Lock, MapPin, Shirt, Trophy, X } from 'lucide-react';
 import React, { useState } from 'react';
-import { ACHIEVEMENTS, COAT_OPTIONS, COLLAR_OPTIONS } from '../../data/comedy';
-import { AREA_NAMES, EPILOGUE_STORY, MISSIONS, STORY_CHAPTERS } from '../../data/missions';
-import { DogCosmetics, GameHudSnapshot } from '../../types/game';
+import {
+  ACHIEVEMENTS,
+  AREA_DISPLAY_NAMES,
+  COAT_OPTIONS,
+  COLLAR_OPTIONS,
+  HAT_OPTIONS,
+  PROGRESSION_CATEGORY_LABELS,
+  SLEEP_POSE_OPTIONS,
+} from '../../data/comedy';
+import { ACTIVITIES, EPILOGUE_STORY, MISSIONS, STORY_CHAPTERS } from '../../data/missions';
+import { DogCosmetics, GameHudSnapshot, ProgressionCategory } from '../../types/game';
 
 interface MissionsModalProps {
   hud: GameHudSnapshot;
   cosmetics: DogCosmetics;
-  initialTab?: 'missions' | 'achievements' | 'wardrobe';
+  initialTab?: 'missions' | 'activities' | 'achievements' | 'wardrobe';
   onSelectMission: (id: string) => void;
   onChangeCosmetics: (next: DogCosmetics) => void;
   onClose: () => void;
@@ -21,7 +29,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
   onChangeCosmetics,
   onClose,
 }) => {
-  const [tab, setTab] = useState<'missions' | 'achievements' | 'wardrobe'>(initialTab);
+  const [tab, setTab] = useState<'missions' | 'activities' | 'achievements' | 'wardrobe'>(initialTab);
 
   return (
     <div
@@ -41,18 +49,18 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
         className="warm-card pop-in"
         style={{
           width: '100%',
-          maxWidth: 640,
+          maxWidth: 680,
           maxHeight: '88vh',
           display: 'flex',
           flexDirection: 'column',
           padding: 20,
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
           <div>
             <h2 className="display-font" style={{ margin: 0, fontSize: 26 }}>Chintu’s Street Log</h2>
             <div style={{ fontSize: 12, fontWeight: 800, color: '#6d4c41' }}>
-              {hud.rankTitle} • {hud.reputation} REP • {hud.mischiefXp} Mischief XP
+              {hud.rankTitle} • {hud.reputation} REP • {hud.mischiefXp} Mischief XP • {hud.discoveredAreas.length}/6 Areas
             </div>
           </div>
           <button className="btn-secondary" onClick={onClose} style={{ padding: '6px 10px' }}>
@@ -60,28 +68,61 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
           </button>
         </div>
 
+        {/* 6 Progression Category Pills */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginBottom: 12 }}>
+          {(Object.keys(PROGRESSION_CATEGORY_LABELS) as ProgressionCategory[]).map((cat) => {
+            const meta = PROGRESSION_CATEGORY_LABELS[cat];
+            return (
+              <div
+                key={cat}
+                style={{
+                  background: 'rgba(255,255,255,0.65)',
+                  border: '1px solid rgba(62,39,35,0.16)',
+                  borderRadius: 9,
+                  padding: '4px 8px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: 11,
+                  fontWeight: 800,
+                }}
+              >
+                <span>{meta.emoji} {meta.label}</span>
+                <span style={{ color: meta.color }}>{hud.categories[cat] ?? 0}</span>
+              </div>
+            );
+          })}
+        </div>
+
         {/* Tabs */}
-        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+        <div style={{ display: 'flex', gap: 6, marginBottom: 12, flexWrap: 'wrap' }}>
           <button
             className={tab === 'missions' ? 'btn-primary' : 'btn-secondary'}
             onClick={() => setTab('missions')}
-            style={{ flex: 1, padding: '8px', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+            style={{ flex: 1, padding: '7px 8px', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
           >
-            <MapPin size={15} /> Missions ({Object.values(hud.missions).filter((m) => m.completed).length}/{MISSIONS.length})
+            <MapPin size={14} /> Story ({Object.values(hud.missions).filter((m) => m.completed).length}/{MISSIONS.length})
+          </button>
+          <button
+            className={tab === 'activities' ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => setTab('activities')}
+            style={{ flex: 1, padding: '7px 8px', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
+          >
+            <Compass size={14} /> Activities ({ACTIVITIES.length})
           </button>
           <button
             className={tab === 'achievements' ? 'btn-primary' : 'btn-secondary'}
             onClick={() => setTab('achievements')}
-            style={{ flex: 1, padding: '8px', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+            style={{ flex: 1, padding: '7px 8px', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
           >
-            <Trophy size={15} /> Trophies ({hud.unlockedAchievements.length}/{ACHIEVEMENTS.length})
+            <Trophy size={14} /> Trophies ({hud.unlockedAchievements.length}/{ACHIEVEMENTS.length})
           </button>
           <button
             className={tab === 'wardrobe' ? 'btn-primary' : 'btn-secondary'}
             onClick={() => setTab('wardrobe')}
-            style={{ flex: 1, padding: '8px', fontSize: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+            style={{ flex: 1, padding: '7px 8px', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}
           >
-            <Shirt size={15} /> Wardrobe
+            <Shirt size={14} /> Wardrobe
           </button>
         </div>
 
@@ -147,11 +188,46 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                       {m.title}
                     </div>
                     <span style={{ fontSize: 11, fontWeight: 800, color: '#bf360c' }}>
-                      {AREA_NAMES[m.area]} • {prog?.progress ?? 0}/{prog?.target ?? 1}
+                      {AREA_DISPLAY_NAMES[m.area]} • {prog?.progress ?? 0}/{prog?.target ?? 1}
                     </span>
                   </div>
                   <div style={{ fontSize: 12, color: '#6d4c41', margin: '3px 0' }}>{m.intro}</div>
                   <div style={{ fontSize: 13, fontWeight: 800, color: '#231712' }}>{m.objectiveText}</div>
+                </div>
+              );
+            })}
+
+          {tab === 'activities' &&
+            ACTIVITIES.map((act) => {
+              const best = hud.activityBests[act.id] ?? 0;
+              return (
+                <div
+                  key={act.id}
+                  style={{
+                    padding: '11px 14px',
+                    borderRadius: 14,
+                    background: best > 0 ? 'rgba(255, 248, 225, 0.9)' : 'rgba(255,255,255,0.68)',
+                    border: `1.5px solid ${best > 0 ? '#f2a900' : 'rgba(62,39,35,0.18)'}`,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <div className="display-font" style={{ fontSize: 15, fontWeight: 800 }}>
+                      {act.title}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: '#5d4037', fontWeight: 700 }}>
+                      {AREA_DISPLAY_NAMES[act.area]} • {act.hint}
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right', minWidth: 86 }}>
+                    <div style={{ fontSize: 10, fontWeight: 800, color: '#bf360c' }}>BEST</div>
+                    <div className="display-font" style={{ fontSize: 16, fontWeight: 800 }}>
+                      {best} <span style={{ fontSize: 10 }}>{act.unit}</span>
+                    </div>
+                  </div>
                 </div>
               );
             })}
@@ -202,7 +278,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           opacity: unlocked ? 1 : 0.55,
-                          fontSize: 13,
+                          fontSize: 12.5,
                         }}
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -211,7 +287,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                               width: 16,
                               height: 16,
                               borderRadius: '50%',
-                              background: c.color,
+                              background: c.bodyHex,
                               border: '1.5px solid #231712',
                             }}
                           />
@@ -229,7 +305,7 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
               </div>
 
               <div>
-                <div className="display-font" style={{ fontSize: 16, marginBottom: 8 }}>Street Accessories</div>
+                <div className="display-font" style={{ fontSize: 16, marginBottom: 8 }}>Collars & Neckwear</div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                   {COLLAR_OPTIONS.map((c) => {
                     const unlocked = hud.reputation >= c.unlockRep || hud.unlockedCosmetics.includes(c.id);
@@ -246,13 +322,79 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           opacity: unlocked ? 1 : 0.55,
-                          fontSize: 13,
+                          fontSize: 12.5,
                         }}
                       >
                         <span>{c.label}</span>
                         {!unlocked && (
                           <span style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                             <Lock size={12} /> {c.unlockRep} REP
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="display-font" style={{ fontSize: 16, marginBottom: 8 }}>Funny Hats & Crowns</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  {HAT_OPTIONS.map((h) => {
+                    const unlocked = hud.reputation >= h.unlockRep || hud.unlockedCosmetics.includes(h.id);
+                    const selected = cosmetics.hatId === h.id;
+                    return (
+                      <button
+                        key={h.id}
+                        disabled={!unlocked}
+                        className={selected ? 'btn-primary' : 'btn-secondary'}
+                        onClick={() => onChangeCosmetics({ ...cosmetics, hatId: h.id })}
+                        style={{
+                          padding: '10px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          opacity: unlocked ? 1 : 0.55,
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <span>{h.label}</span>
+                        {!unlocked && (
+                          <span style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <Lock size={12} /> {h.unlockRep} REP
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="display-font" style={{ fontSize: 16, marginBottom: 8 }}>Signature Sleep Poses</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  {SLEEP_POSE_OPTIONS.map((p) => {
+                    const unlocked = hud.reputation >= p.unlockRep || hud.unlockedCosmetics.includes(p.id);
+                    const selected = cosmetics.sleepPoseId === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        disabled={!unlocked}
+                        className={selected ? 'btn-primary' : 'btn-secondary'}
+                        onClick={() => onChangeCosmetics({ ...cosmetics, sleepPoseId: p.id })}
+                        style={{
+                          padding: '10px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          opacity: unlocked ? 1 : 0.55,
+                          fontSize: 12.5,
+                        }}
+                      >
+                        <span>{p.label}</span>
+                        {!unlocked && (
+                          <span style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                            <Lock size={12} /> {p.unlockRep} REP
                           </span>
                         )}
                       </button>

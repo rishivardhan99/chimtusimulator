@@ -9,7 +9,7 @@ export interface InputSnapshot {
   interactPressed: boolean;
   dropPressed: boolean;
   barkPressed: boolean;
-  bitePressed: boolean;
+  playPressed: boolean;
   markPressed: boolean;
   howlPressed: boolean;
   sniffPressed: boolean;
@@ -29,7 +29,7 @@ export class InputManager {
     interact: false,
     drop: false,
     bark: false,
-    bite: false,
+    play: false,
     mark: false,
     howl: false,
     sniff: false,
@@ -78,7 +78,7 @@ export class InputManager {
       } else if (code === 'KeyF') {
         this.queued.bark = true;
       } else if (code === 'KeyV') {
-        this.queued.bite = true;
+        this.queued.play = true;
       } else if (code === 'KeyT') {
         this.queued.mark = true;
       } else if (code === 'KeyR') {
@@ -104,6 +104,10 @@ export class InputManager {
         this.queued.emote = 'shake';
       } else if (code === 'Digit6') {
         this.queued.emote = 'dig';
+      } else if (code === 'Digit7') {
+        this.queued.emote = 'sit';
+      } else if (code === 'Digit8') {
+        this.queued.emote = 'play';
       }
     };
 
@@ -120,7 +124,7 @@ export class InputManager {
     const onMouseDown = (e: MouseEvent) => {
       if (!this.active) return;
       if (e.button === 2) {
-        this.queued.bite = true;
+        this.queued.play = true;
       } else if (e.button === 0 && this.pointerLocked) {
         // Left-click barks immediately when camera look is locked!
         this.queued.bark = true;
@@ -247,7 +251,7 @@ export class InputManager {
       | 'interact'
       | 'drop'
       | 'bark'
-      | 'bite'
+      | 'play'
       | 'mark'
       | 'howl'
       | 'sniff'
@@ -294,7 +298,7 @@ export class InputManager {
       interactPressed: this.queued.interact,
       dropPressed: this.queued.drop,
       barkPressed: this.queued.bark,
-      bitePressed: this.queued.bite,
+      playPressed: this.queued.play,
       markPressed: this.queued.mark,
       howlPressed: this.queued.howl,
       sniffPressed: this.queued.sniff,
@@ -311,7 +315,7 @@ export class InputManager {
     this.queued.interact = false;
     this.queued.drop = false;
     this.queued.bark = false;
-    this.queued.bite = false;
+    this.queued.play = false;
     this.queued.mark = false;
     this.queued.howl = false;
     this.queued.sniff = false;

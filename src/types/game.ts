@@ -10,6 +10,8 @@ export type GraphicsQuality = 'low' | 'medium' | 'high';
 
 export type DogAnimState =
   | 'idle'
+  | 'sit'
+  | 'play'
   | 'walk'
   | 'trot'
   | 'run'
@@ -30,15 +32,19 @@ export type DogAnimState =
   | 'sneak'
   | 'startled';
 
-export type DogEmote = 'beg' | 'sleep' | 'roll' | 'scratch' | 'shake' | 'dig';
+export type DogEmote = 'beg' | 'sleep' | 'roll' | 'scratch' | 'shake' | 'dig' | 'sit' | 'play';
 
 export type WeatherMode = 'sunny' | 'monsoon';
 export type TimeOfDay = 'morning' | 'afternoon' | 'evening' | 'night';
+export type MusicMood = 'neighbourhood' | 'mischief' | 'chase' | 'peaceful' | 'celebration';
 
 export interface GameSettings {
   masterVolume: number;
   musicVolume: number;
   sfxVolume: number;
+  ambientVolume: number;
+  dialogueVolume: number;
+  musicEnabled: boolean;
   cameraSensitivity: number;
   graphicsQuality: GraphicsQuality;
   screenShake: boolean;
@@ -47,29 +53,59 @@ export interface GameSettings {
 }
 
 export interface DogCosmetics {
-  coatId: 'classic_tan' | 'biscuit_brown' | 'kaalu_patch' | 'golden_chai';
-  collarId: 'none' | 'red_desi' | 'turmeric_bandana' | 'royal_crown';
+  coatId: 'classic_tan' | 'biscuit_brown' | 'kaalu_patch' | 'golden_chai' | 'monsoon_ash';
+  collarId: 'none' | 'red_desi' | 'turmeric_bandana' | 'chai_tag' | 'royal_crown';
+  hatId: 'none' | 'topi_cap' | 'flower_garland' | 'officer_hat';
+  sleepPoseId: 'curl' | 'belly_up' | 'king_stretch';
 }
 
 export type ItemCategory =
   | 'chicken'
+  | 'decoy_plate'
   | 'golden_platter'
   | 'biscuit'
+  | 'biscuit_lid'
+  | 'tea_cup'
+  | 'tiffin'
+  | 'fish'
+  | 'coconut'
+  | 'tomato'
   | 'food'
   | 'slipper'
   | 'ball'
   | 'water'
+  | 'mud'
+  | 'nap_spot'
   | 'dig_spot'
   | 'bucket'
   | 'trashcan'
+  | 'basket'
   | 'territory_post'
   | 'prop'
   | 'cache';
+
+export type ProgressionCategory =
+  | 'mischief'
+  | 'friendship'
+  | 'exploration'
+  | 'helping'
+  | 'collecting'
+  | 'challenges';
+
+export interface ProgressionCategories {
+  mischief: number;
+  friendship: number;
+  exploration: number;
+  helping: number;
+  collecting: number;
+  challenges: number;
+}
 
 export interface MissionDef {
   id: string;
   title: string;
   area: AreaId;
+  category: ProgressionCategory;
   intro: string;
   objectiveText: string;
   rewardXp: number;
@@ -85,11 +121,22 @@ export interface MissionProgress {
   target: number;
 }
 
+export interface ActivityDef {
+  id: string;
+  title: string;
+  area: AreaId;
+  category: ProgressionCategory;
+  unit: string;
+  hint: string;
+  markerPos: [number, number];
+}
+
 export interface AchievementDef {
   id: string;
   title: string;
   description: string;
   icon: string;
+  category: ProgressionCategory;
 }
 
 export interface SpeechBubble {
@@ -102,30 +149,28 @@ export interface SpeechBubble {
   screenX: number;
   screenY: number;
   visible: boolean;
-  tone: 'angry' | 'friendly' | 'funny' | 'animal';
+  tone: 'angry' | 'friendly' | 'funny' | 'animal' | 'curious';
+}
+
+export interface SubtitleCue {
+  speaker: string;
+  text: string;
+  mood: 'angry' | 'friendly' | 'funny' | 'curious' | 'calm';
+  priority: number;
 }
 
 export interface BannerMessage {
   id: number;
   title: string;
   body: string;
-  kind: 'mission' | 'achievement' | 'story' | 'unlock' | 'knockout';
+  kind: 'mission' | 'achievement' | 'story' | 'unlock' | 'comedy' | 'knockout';
 }
 
 export interface MinimapBlip {
   x: number;
   z: number;
-  kind: 'mission' | 'food' | 'trash' | 'chaser' | 'mate' | 'dog' | 'biker';
+  kind: 'mission' | 'food' | 'trash' | 'chaser' | 'friend' | 'dog' | 'activity';
   label?: string;
-}
-
-export interface RivalPipOverlay {
-  id: string;
-  name: string;
-  hp: number;
-  maxHp: number;
-  screenX: number;
-  screenY: number;
 }
 
 export interface StorySceneOverlay {
@@ -134,6 +179,14 @@ export interface StorySceneOverlay {
   speaker: string;
   line: string;
   canSkip: boolean;
+}
+
+export interface RaceStatusOverlay {
+  active: boolean;
+  checkpoint: number;
+  totalCheckpoints: number;
+  elapsedSec: number;
+  rivalPlaceText: string;
 }
 
 export interface GameHudSnapshot {
@@ -145,10 +198,10 @@ export interface GameHudSnapshot {
   stamina: number; // 0..100
   reputation: number;
   mischiefXp: number;
-  wantedStars: number; // 0..3
-  wantedEscaping: boolean;
+  categories: ProgressionCategories;
   packCount: number;
   followingCount: number;
+  catBefriended: boolean;
   rankTitle: string;
   nextRankRep: number;
   animState: DogAnimState;
@@ -156,31 +209,36 @@ export interface GameHudSnapshot {
   carriedItemCategory: ItemCategory | null;
   interactPrompt: string | null;
   secondaryPrompt: string | null;
-  subtitleText: string | null;
+  contextActions: { label: string; action: string }[];
+  subtitle: SubtitleCue | null;
   activeChaseCount: number;
+  chasedByName: string | null;
   isWet: boolean;
+  isDirty: boolean;
   isSniffing: boolean;
   isSneaking: boolean;
   isKnockedOut: boolean;
   damageFlash: number;
-  hasPuppy: boolean;
   storyChapter: number;
   timeOfDay: TimeOfDay;
   weather: WeatherMode;
   activeMissionId: string | null;
   missions: Record<string, MissionProgress>;
+  activityBests: Record<string, number>;
+  discoveredAreas: AreaId[];
   unlockedAchievements: string[];
   unlockedCosmetics: string[];
+  raceStatus: RaceStatusOverlay | null;
+  activeChainCaption: string | null;
   stats: {
     foodEaten: number;
     chickenStolen: number;
     slippersStolen: number;
+    slippersHidden: number;
     bucketsKnocked: number;
+    basketsScattered: number;
     trashRaided: number;
     territoriesMarked: number;
-    puppiesRaised: number;
-    bikersChased: number;
-    gangRivalsDefeated: number;
     biscuitsCaught: number;
     barks: number;
     catsChased: number;
@@ -188,12 +246,15 @@ export interface GameHudSnapshot {
     chasesEscaped: number;
     objectsDiscovered: number;
     digsCompleted: number;
-    autosHonked: number;
+    napsTaken: number;
+    puddlesSplashed: number;
+    fetchesDone: number;
+    racesWon: number;
+    trolleyDistractions: number;
   };
   playerPos: [number, number, number];
   cameraYaw: number;
   minimapBlips: MinimapBlip[];
-  rivalPips: RivalPipOverlay[];
   speechBubbles: SpeechBubble[];
   storyScene: StorySceneOverlay | null;
   banner: BannerMessage | null;
@@ -205,13 +266,24 @@ export interface SaveData {
   version: number;
   reputation: number;
   mischiefXp: number;
+  categories: ProgressionCategories;
   storyChapter: number;
-  hasPuppy: boolean;
+  catBefriended: boolean;
   missions: Record<string, MissionProgress>;
   activeMissionId: string | null;
+  activityBests: Record<string, number>;
+  discoveredAreas: AreaId[];
   unlockedAchievements: string[];
   unlockedCosmetics: string[];
   cosmetics: DogCosmetics;
   stats: GameHudSnapshot['stats'];
   playerPos?: [number, number, number];
+  worldFlags: {
+    rajuFriendship: number;
+    babuSuspicion: number;
+    ramuPatience: number;
+    pavanMood: number;
+    cowMovedCount: number;
+    decoySprung: boolean;
+  };
 }

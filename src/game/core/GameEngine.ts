@@ -1,22 +1,31 @@
 import * as THREE from 'three';
-import { AREA_NAMES, EPILOGUE_STORY, MISSIONS, STORY_CHAPTERS } from '../../data/missions';
-import { getRankForRep, SHOPKEEPER_LINES, STREET_SCENE_LINES } from '../../data/comedy';
 import {
+  AREA_DISPLAY_NAMES,
+  BABU_LINES,
+  COMEDY_NOTIFICATIONS,
+  PAVAN_LINES,
+  getRankForRep,
+} from '../../data/comedy';
+import { EPILOGUE_STORY, MISSIONS, STORY_CHAPTERS } from '../../data/missions';
+import {
+  AreaId,
   DogCosmetics,
   DogEmote,
   GameHudSnapshot,
   GameSettings,
   MinimapBlip,
-  RivalPipOverlay,
+  MusicMood,
+  RaceStatusOverlay,
   SaveData,
   SpeechBubble,
   StorySceneOverlay,
   WeatherMode,
 } from '../../types/game';
-import { distXZ, pickRandom } from '../../utils/math';
+import { distXZ } from '../../utils/math';
 import { AssetManager } from '../assets/AssetManager';
 import { AudioManager } from '../audio/AudioManager';
 import { ThirdPersonCamera } from '../camera/ThirdPersonCamera';
+import { ComedyDirector } from '../director/ComedyDirector';
 import { InputManager } from '../input/InputManager';
 import { InteractionSystem, WorldItem } from '../interactions/InteractionSystem';
 import { MissionSystem } from '../missions/MissionSystem';
@@ -24,7 +33,18 @@ import { NPCManager } from '../npcs/NPCManager';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
 import { ChintuController } from '../player/ChintuController';
 import { createInitialSave, SaveManager } from '../save/SaveManager';
-import { ChintupuramWorld, getWalkableSurfaceY } from '../world/ChintupuramWorld';
+import {
+  AGILITY_HOOPS,
+  ChintupuramWorld,
+  FLOWER_GARDEN_POS,
+  LAKSHMI_GATE_POS,
+  MUD_PATCH_POS,
+  NAP_SPOTS,
+  PODIUM_POS,
+  RACE_CHECKPOINTS,
+  SLIPPER_STASH_SPOTS,
+  getWalkableSurfaceY,
+} from '../world/ChintupuramWorld';
 
 export class GameEngine {
   private host: HTMLElement;
@@ -44,6 +64,7 @@ export class GameEngine {
   private interactions!: InteractionSystem;
   private npcs!: NPCManager;
   public missions: MissionSystem;
+  private director!: ComedyDirector;
 
   public settings: GameSettings;
   public save: SaveData;
@@ -51,16 +72,35 @@ export class GameEngine {
   public onToggleWheelRequest: (() => void) | null = null;
 
   private carriedItem: WorldItem | null = null;
-  private deliveredSlippers = new Set<string>();
   private discoveredItems = new Set<string>();
+  private discoveredAreasSet = new Set<AreaId>();
+  private visitedNapSpots = new Set<string>();
+  private splashedPuddles = new Set<string>();
+  private clearedHoops = new Set<number>();
+  private hiddenSlipperStashes = new Set<number>();
+  private scentFinds = new Set<string>();
+  private billiardsChallengeBits = new Set<'scent' | 'hoop' | 'cat_ball'>();
+  private ch3StepsDone = new Set<'tea_cup' | 'biscuit_lid' | 'beg'>();
+  private ch6Distractions = 0;
+  private funnyPoseCount = 0;
+  private decoyTriggerDone = false;
+
+  // Race state
+  private raceActive = false;
+  private raceCheckpoint = 0;
+  private raceElapsed = 0;
+  private raceRivalsFinished = 0;
+
+  // Status & camera helpers
+  private activeChasedBy: string | null = null;
   private hadShopkeeperChase = false;
-  private wantedHeat = 0;
-  private wantedStars = 0;
-  private wantedEscapeTimer = 0;
-  private catcherSummoned = false;
-  private knockoutTimer = 0;
   private vehicleBumpCd = 0;
+  private hoopCheckCd = 0;
+  private puddleCheckCd = 0;
   private autoHonkBubble: { pos: THREE.Vector3; text: string; timer: number } | null = null;
+  private wasSleeping = false;
+  private activeChainCaption: string | null = null;
+
   private storyScene: {
     chapter: number;
     title: string;
@@ -70,9 +110,6 @@ export class GameEngine {
     lookAt: THREE.Vector3;
     timer: number;
   } | null = null;
-  private comedyEventTimer = 18;
-  private comedyIndex = 0;
-  private wasSleeping = false;
 
   private onHudUpdate: (snap: GameHudSnapshot) => void;
   private detachInput: (() => void) | null = null;
@@ -92,10 +129,11 @@ export class GameEngine {
     this.onHudUpdate = onHudUpdate;
     this.settings = SaveManager.loadSettings();
     this.save = SaveManager.loadSave();
+    this.discoveredAreasSet = new Set(this.save.discoveredAreas);
     this.audio = new AudioManager(this.settings);
     this.chintu = new ChintuController(this.assets, this.audio);
     this.missions = new MissionSystem(this.save, this.audio);
-    this.missions.onChapterAdvanced = (chapNum) => this.playStoryChapterScene(chapNum);
+    this.missions.onChapterAdvanced = (chapNum) => this.handleChapterTransition(chapNum);
   }
 
   public async init(): Promise<void> {
@@ -117,97 +155,179 @@ export class GameEngine {
     );
     this.interactions = new InteractionSystem(this.scene, this.assets);
 
-    this.npcs = new NPCManager(this.scene, this.assets, this.audio, {
-      onChaseStarted: (_id, role) => {
-        if (role === 'babu' || role === 'raju') this.hadShopkeeperChase = true;
-        this.raiseWantedHeat(role === 'catcher' ? 3 : role === 'babu' || role === 'raju' ? 1.4 : 1.0);
+    this.director = new ComedyDirector({
+      onCaption: (caption) => {
+        this.activeChainCaption = caption;
       },
-      onChaseEscaped: (_id, role) => {
-        this.save.stats.chasesEscaped += 1;
-        this.missions.addReputation(12);
-        if (role === 'watchman') {
-          this.missions.addProgress('watchman_problem', 1);
+      onBanner: (title, body, kind) => {
+        this.missions.showBanner(title, body, kind, 4.4);
+      },
+      onSubtitle: (cue, dur) => {
+        this.missions.showSubtitle(cue, dur);
+      },
+      onSpawnRollingTomatoes: (origin) => {
+        void this.interactions.spawnRollingTomatoes(origin, this.physics, 4);
+      },
+      onSpawnStreetSnack: (kind, pos, area) => {
+        if (kind === 'biscuit') {
+          this.interactions.spawnThrownBiscuit(pos, this.chintu.position);
+        } else {
+          void this.interactions.spawnLootDrop('chicken', pos.x, pos.z, area);
         }
-        if (role === 'babu' || role === 'raju' || this.hadShopkeeperChase) {
-          this.missions.addProgress('escape_shopkeeper', 1);
+      },
+      onAwardCategory: (category, rep) => {
+        this.missions.addReputation(rep, category);
+      },
+    });
+
+    this.npcs = new NPCManager(this.scene, this.assets, this.audio, {
+      onChaseStarted: (_id, npcName, role) => {
+        this.activeChasedBy = npcName;
+        if (role === 'babu' || role === 'raju') this.hadShopkeeperChase = true;
+      },
+      onChaseEscaped: (_id, npcName, role) => {
+        this.activeChasedBy = null;
+        this.save.stats.chasesEscaped += 1;
+        this.missions.addReputation(12, 'challenges');
+        if (role === 'watchman') {
+          this.missions.recordActivityBest(
+            'act_watchman_hide',
+            Math.max(1, this.save.stats.chasesEscaped)
+          );
+          if (Math.random() < 0.45) {
+            this.missions.showBanner(
+              COMEDY_NOTIFICATIONS.ramuCareer.title,
+              COMEDY_NOTIFICATIONS.ramuCareer.body,
+              'comedy',
+              4.2
+            );
+          }
+        }
+        if ((role === 'babu' || this.hadShopkeeperChase) && this.save.storyChapter === 1) {
+          this.missions.addProgress('ch1_chicken_heist', 1);
           this.hadShopkeeperChase = false;
         }
+        this.missions.showSubtitle(
+          { speaker: npcName, text: 'Escaped cleanly! Street cred rising.', mood: 'funny', priority: 2 },
+          2.6
+        );
         this.missions.checkStatsAchievements();
       },
-      onPlayerSwatted: (dmg, fromPos, attackerName) => {
-        const ko = this.chintu.takeDamage(dmg, fromPos);
-        this.camRig.triggerShake(0.24, 0.25);
-        this.missions.showSubtitle(`${attackerName} hit Chintu! Press V / R-Click to bite back or Sprint away!`, 2.8);
-        if (ko) this.triggerKnockout();
+      onChaseCaught: (_id, npcName, fromPos) => {
+        this.chintu.triggerStartleHop(fromPos);
+        this.camRig.triggerShake(0.18, 0.22);
+        if (this.carriedItem && this.carriedItem.isStealable) {
+          this.missions.showSubtitle(
+            {
+              speaker: npcName,
+              text: `"Caught you red-pawed, Chintu! Dropping the ${this.carriedItem.label}!"`,
+              mood: 'angry',
+              priority: 3,
+            },
+            3.0
+          );
+          this.dropCarriedItem();
+        } else {
+          this.missions.showSubtitle(
+            { speaker: npcName, text: '"Scram, you furry tornado!"', mood: 'angry', priority: 2 },
+            2.4
+          );
+        }
       },
-      onThrowBiscuit: (fromPos) => {
-        this.interactions.spawnThrownBiscuit(fromPos, this.chintu.position);
-        this.missions.addProgress('chai_favourite', 1);
-        this.missions.addReputation(8);
+      onThrowBiscuit: (fromPos, area) => {
+        const thrown = this.interactions.spawnThrownBiscuit(fromPos, this.chintu.position);
+        this.director.onBiscuitNegotiation(fromPos);
+        if (area === 'chai_bandi') {
+          this.ch3StepsDone.add('beg');
+          this.syncChaiDealProgress();
+        }
+        // Delay check: if player ignores biscuit, dog could grab it
+        setTimeout(() => {
+          if (!this.disposed && !thrown.collected && thrown.carriedBy === 'none') {
+            this.npcs?.onPlayerDroppedItem(thrown, this.chintu.position);
+          }
+        }, 4500);
       },
-      onPanicLootDrop: (pos) => {
+      onDropItem: (kind, pos) => {
         const area = this.world.getAreaAt(pos.x, pos.z);
-        const kind = Math.random() < 0.72 ? 'biscuit' : 'slipper';
         void this.interactions.spawnLootDrop(kind, pos.x, pos.z, area);
-        this.missions.addReputation(6);
-        this.missions.showSubtitle(
-          kind === 'biscuit'
-            ? 'Pedestrian dropped a Parle biscuit in panic!'
-            : 'Pedestrian lost a hawai slipper while fleeing!',
-          2.4
-        );
       },
       onBallReturnedToMunna: () => {
         if (this.carriedItem && this.carriedItem.category === 'ball') {
-          this.interactions.dropItemAt(this.carriedItem, -24.5, -20.5);
+          this.interactions.dropItemAt(this.carriedItem, -22.5, -16.2);
           this.carriedItem = null;
           this.chintu.setCarriedItem(null);
         }
-        this.chintu.health = 100;
         this.chintu.triggerWag();
-        this.missions.addProgress('missing_ball', 1);
+        this.save.stats.fetchesDone += 1;
+        this.missions.recordActivityBest('act_fetch', this.save.stats.fetchesDone);
+        this.missions.recordActivityBest('act_munna_toys', this.save.stats.fetchesDone);
+        this.missions.addReputation(15, 'helping');
+        this.missions.addProgress('ch5_missing_ball', 1);
         this.audio.playMissionComplete();
       },
-      onCatChased: () => {
-        this.save.stats.catsChased += 1;
-        this.missions.addProgress('cat_vs_chintu', 1);
-        this.missions.addReputation(8);
+      onCatInteraction: (_catId, kind) => {
+        if (kind === 'chased') {
+          this.save.stats.catsChased += 1;
+          this.missions.addReputation(6, 'mischief');
+        } else if (kind === 'calm_sit') {
+          const prev = this.save.activityBests['act_cat_watch'] ?? 0;
+          this.missions.recordActivityBest('act_cat_watch', prev + 1);
+          this.missions.addReputation(10, 'challenges');
+          if (!this.billiardsChallengeBits.has('cat_ball') && this.save.storyChapter === 4) {
+            this.billiardsChallengeBits.add('cat_ball');
+            this.syncBilliChallengeProgress();
+          }
+        }
       },
       onDogBefriended: (_id, dogName) => {
         this.save.stats.dogsBefriended += 1;
-        this.missions.addReputation(15);
-        this.missions.showSubtitle(`${dogName} joined Chintu's Street Pack!`, 2.5);
-      },
-      onGangRivalDefeated: (dogName, pos) => {
-        const area = this.world.getAreaAt(pos.x, pos.z);
-        void this.interactions.spawnLootDrop('bone', pos.x, pos.z, area);
-        this.save.stats.gangRivalsDefeated += 1;
-        this.missions.addProgress('gully_gang_war', 1);
-        this.missions.addReputation(22);
-        this.missions.showSubtitle(
-          `Defeated ${dogName} in the Gully Gang War! Dropped a bone trophy!`,
-          2.7
-        );
-      },
-      onDogStoleFood: (dogName, itemLabel) => {
-        this.missions.showSubtitle(`${dogName} nabbed your dropped ${itemLabel}!`, 2.5);
-      },
-      onCourtshipStep: (mateName, stepText) => {
-        this.missions.showSubtitle(`${mateName}: ${stepText}`, 3.0);
-      },
-      onRomanceComplete: (mateName) => {
-        this.save.hasPuppy = true;
-        this.save.stats.puppiesRaised += 1;
-        this.chintu.health = 100;
-        this.chintu.stamina = 100;
-        this.missions.addProgress('gully_romance', 1);
+        this.missions.addReputation(15, 'friendship');
+        this.missions.recordActivityBest('act_dog_friends', this.save.stats.dogsBefriended);
         this.missions.showBanner(
-          'Street Pack Formed! ♥',
-          `Chintu & ${mateName} welcomed little pup Chotu!`,
-          'story',
-          4.8
+          COMEDY_NOTIFICATIONS.newFriendship.title,
+          `${dogName}: ${COMEDY_NOTIFICATIONS.newFriendship.body}`,
+          'comedy',
+          4.0
         );
         this.missions.checkStatsAchievements();
+      },
+      onDogStoleFood: (dogName, itemLabel) => {
+        this.missions.showSubtitle(
+          { speaker: dogName, text: `Nabbed your ${itemLabel}! Fast paws win!`, mood: 'funny', priority: 2 },
+          2.6
+        );
+      },
+      onDogPlayInteraction: (dogName) => {
+        this.missions.addReputation(8, 'friendship');
+        if (this.save.storyChapter === 6) {
+          this.registerCh6Distraction(`Recruited ${dogName} to make a playful decoy!`);
+        }
+      },
+      onRivalRaceFinish: (dogName) => {
+        this.raceRivalsFinished += 1;
+        this.missions.showSubtitle(
+          { speaker: dogName, text: 'Crossed the finish line! HURRY CHINTU!', mood: 'funny', priority: 3 },
+          2.4
+        );
+      },
+      onSubtitleCue: (cue, duration) => {
+        this.missions.showSubtitle(cue, duration);
+      },
+      onWatchmanDistracted: () => {
+        this.save.stats.trolleyDistractions += 1;
+        this.registerCh6Distraction('Watchman Ramu wandered off to investigate!');
+      },
+      onCowMovedCalmly: () => {
+        this.save.worldFlags.cowMovedCount += 1;
+        this.missions.addReputation(25, 'helping');
+        this.missions.addProgress('ch9_cow_opinions', 2);
+      },
+      onBabuSuspicionChanged: (suspicion) => {
+        this.save.worldFlags.babuSuspicion = suspicion;
+      },
+      onRajuFriendshipChanged: (level) => {
+        this.save.worldFlags.rajuFriendship = level;
       },
     });
 
@@ -215,10 +335,9 @@ export class GameEngine {
       this.world.build(this.settings.graphicsQuality),
       this.chintu.init(this.save.cosmetics),
       this.interactions.populateItems(this.physics),
-      this.npcs.populate(this.save.hasPuppy),
+      this.npcs.populate(this.save.worldFlags),
     ]);
 
-    // Ensure saved player position is never trapped inside any building collider or below footpaths!
     this.chintu.position.y = Math.max(
       this.chintu.position.y,
       getWalkableSurfaceY(this.chintu.position.x, this.chintu.position.z)
@@ -228,6 +347,12 @@ export class GameEngine {
 
     this.scene.add(this.chintu.root);
     this.camRig.snapTo(this.chintu.position);
+
+    if (this.save.storyChapter === 9) {
+      this.npcs.startParkGateCowBlock();
+    } else if (this.save.storyChapter === 10) {
+      this.npcs.triggerCelebrationGathering();
+    }
 
     this.detachInput = this.input.attach(this.renderer.domElement);
     window.addEventListener('resize', this.handleResize);
@@ -287,67 +412,13 @@ export class GameEngine {
     this.scene.add(this.sunLight);
   }
 
-  private raiseWantedHeat(delta: number): void {
-    this.wantedHeat = Math.min(3.5, this.wantedHeat + delta);
-    const nextStars = this.wantedHeat >= 2.6 ? 3 : this.wantedHeat >= 1.7 ? 2 : 1;
-    if (nextStars > this.wantedStars) {
-      this.wantedStars = nextStars;
-      if (this.wantedStars === 3 && !this.catcherSummoned) {
-        this.catcherSummoned = true;
-        this.npcs.summonThreeStarCatcher();
-        this.missions.showBanner(
-          '★★★ WANTED: LEVEL 3',
-          'Municipal Dog Catcher Vikram is hunting Chintu!',
-          'knockout',
-          3.4
-        );
-      }
+  private handleChapterTransition(chapNum: number): void {
+    if (chapNum === 9) {
+      this.npcs.startParkGateCowBlock();
+    } else if (chapNum === 10) {
+      this.npcs.triggerCelebrationGathering();
     }
-    this.wantedEscapeTimer = 4.6;
-  }
-
-  private updateWantedState(dt: number): void {
-    if (this.wantedStars <= 0) return;
-    const chases = this.npcs.getActiveChaseCount();
-    if (chases > 0) {
-      const floorStars = chases >= 2 ? 3 : 1;
-      if (floorStars > this.wantedStars) {
-        this.wantedStars = floorStars;
-        this.wantedHeat = Math.max(this.wantedHeat, floorStars);
-      }
-      if (this.wantedStars === 3 && !this.catcherSummoned) {
-        this.catcherSummoned = true;
-        this.npcs.summonThreeStarCatcher();
-      }
-      this.wantedEscapeTimer = 4.6;
-    } else {
-      this.wantedEscapeTimer -= dt;
-      if (this.wantedEscapeTimer <= 0) {
-        const reward = 14 * this.wantedStars;
-        this.missions.addReputation(reward);
-        this.missions.showSubtitle(`Wanted Stars cleared! +${reward} REP clean getaway!`, 2.5);
-        this.wantedStars = 0;
-        this.wantedHeat = 0;
-        this.wantedEscapeTimer = 0;
-        this.catcherSummoned = false;
-        this.hadShopkeeperChase = false;
-      }
-    }
-  }
-
-  private triggerKnockout(): void {
-    this.knockoutTimer = 2.6;
-    this.wantedStars = 0;
-    this.wantedHeat = 0;
-    this.wantedEscapeTimer = 0;
-    this.catcherSummoned = false;
-    this.hadShopkeeperChase = false;
-    this.missions.showBanner(
-      'CHINTU KNOCKED OUT!',
-      'Waking up outside Raju Bhai Chai Bandi...',
-      'knockout',
-      2.6
-    );
+    this.playStoryChapterScene(chapNum);
   }
 
   public startNewGame(): void {
@@ -356,12 +427,13 @@ export class GameEngine {
     this.save = createInitialSave();
     SaveManager.writeSave(this.save);
     this.missions.save = this.save;
-    this.wantedStars = 0;
-    this.wantedHeat = 0;
-    this.wantedEscapeTimer = 0;
-    this.catcherSummoned = false;
-    this.hadShopkeeperChase = false;
-    this.comedyEventTimer = 18;
+    this.discoveredAreasSet.clear();
+    this.hiddenSlipperStashes.clear();
+    this.ch3StepsDone.clear();
+    this.billiardsChallengeBits.clear();
+    this.ch6Distractions = 0;
+    this.raceActive = false;
+    this.world.setActiveRaceCheckpoint(null);
     this.chintu.applyCosmetics(this.save.cosmetics);
     this.resetPlayerPosition();
     this.setMode('playing');
@@ -369,8 +441,34 @@ export class GameEngine {
     this.syncMissionBeacon();
   }
 
+  private getStoryCameraShot(chapNum: number): { camPos: THREE.Vector3; lookAt: THREE.Vector3 } {
+    switch (chapNum) {
+      case 1:
+        return { camPos: new THREE.Vector3(11.5, 4.0, -4.5), lookAt: new THREE.Vector3(16, 1.4, -13) };
+      case 2:
+        return { camPos: new THREE.Vector3(-12, 3.8, 10), lookAt: new THREE.Vector3(-22, 1.2, 18) };
+      case 3:
+        return { camPos: new THREE.Vector3(-4, 3.4, -6), lookAt: new THREE.Vector3(-9, 1.2, -14) };
+      case 4:
+        return { camPos: new THREE.Vector3(-30, 3.6, -15), lookAt: new THREE.Vector3(-35, 0.8, -20) };
+      case 5:
+        return { camPos: new THREE.Vector3(-18, 3.4, -12), lookAt: new THREE.Vector3(-23, 0.8, -17) };
+      case 6:
+        return { camPos: new THREE.Vector3(-20, 4.0, 15), lookAt: new THREE.Vector3(FLOWER_GARDEN_POS.x, 0.8, FLOWER_GARDEN_POS.z) };
+      case 7:
+        return { camPos: new THREE.Vector3(-18, 4.2, -10), lookAt: new THREE.Vector3(-28, 0.6, -18) };
+      case 8:
+        return { camPos: new THREE.Vector3(7.5, 3.4, 2.5), lookAt: new THREE.Vector3(3.2, 0.6, 6.9) };
+      case 9:
+        return { camPos: new THREE.Vector3(-9.5, 3.5, -5.5), lookAt: new THREE.Vector3(LAKSHMI_GATE_POS.x, 1.0, LAKSHMI_GATE_POS.z) };
+      case 10:
+      default:
+        return { camPos: new THREE.Vector3(PODIUM_POS.x + 5, 3.5, PODIUM_POS.z + 5), lookAt: new THREE.Vector3(PODIUM_POS.x, 1.0, PODIUM_POS.z) };
+    }
+  }
+
   public playStoryChapterScene(chapterNum: number): void {
-    if (chapterNum >= 7) {
+    if (chapterNum >= 11) {
       this.storyScene = {
         chapter: EPILOGUE_STORY.chapter,
         title: EPILOGUE_STORY.title,
@@ -378,21 +476,22 @@ export class GameEngine {
         line: EPILOGUE_STORY.line,
         camPos: new THREE.Vector3(this.chintu.position.x + 3.4, 2.2, this.chintu.position.z + 3.8),
         lookAt: new THREE.Vector3(this.chintu.position.x, 0.55, this.chintu.position.z),
-        timer: 5.5,
+        timer: 6.5,
       };
       this.emitHud();
       return;
     }
     const ch = STORY_CHAPTERS.find((c) => c.chapter === chapterNum);
     if (!ch) return;
+    const shot = this.getStoryCameraShot(chapterNum);
     this.storyScene = {
       chapter: ch.chapter,
       title: ch.title,
       speaker: ch.speaker,
       line: ch.introLine,
-      camPos: new THREE.Vector3(...ch.cameraPos),
-      lookAt: new THREE.Vector3(...ch.lookAt),
-      timer: chapterNum === 1 ? 4.4 : 3.4,
+      camPos: shot.camPos,
+      lookAt: shot.lookAt,
+      timer: chapterNum === 1 ? 4.4 : 3.6,
     };
     this.emitHud();
   }
@@ -402,49 +501,6 @@ export class GameEngine {
     this.storyScene = null;
     this.camRig.endStoryShot();
     this.emitHud();
-  }
-
-  private triggerRandomComedyScene(): void {
-    const slot = this.comedyIndex % 5;
-    this.comedyIndex += 1;
-
-    if (slot === 0 && this.npcs.triggerCowRoadblock()) {
-      this.missions.showSubtitle(pickRandom(STREET_SCENE_LINES.cowRoadblock), 4.0);
-      return;
-    }
-
-    if (slot === 1) {
-      const roadPos = this.world.getScooterRoadDropPos();
-      if (roadPos) {
-        void this.interactions
-          .spawnLootDrop('chicken', roadPos.x, roadPos.z, 'main_road')
-          .then((item) => this.npcs.onPlayerDroppedItem(item));
-        this.missions.showSubtitle(pickRandom(STREET_SCENE_LINES.droppedOrder), 3.6);
-        return;
-      }
-    }
-
-    if (slot === 2) {
-      const giverPos = this.npcs.triggerFriendlyBiscuitShower(this.chintu.position);
-      if (giverPos) {
-        this.interactions.spawnThrownBiscuit(giverPos, this.chintu.position);
-        const offset = new THREE.Vector3(this.chintu.position.x + 1.2, 0, this.chintu.position.z - 0.8);
-        this.interactions.spawnThrownBiscuit(giverPos, offset);
-        this.missions.showSubtitle(pickRandom(STREET_SCENE_LINES.biscuitRain), 3.6);
-        return;
-      }
-    }
-
-    if (slot === 3 && this.npcs.triggerCatRoast(this.chintu.position)) {
-      this.missions.showSubtitle(pickRandom(STREET_SCENE_LINES.catRoast), 3.4);
-      return;
-    }
-
-    if (this.npcs.triggerBabuComedyMonologue()) {
-      this.missions.showSubtitle('Check Babu Broiler—he is losing his mind at the grill!', 3.2);
-    } else if (this.npcs.triggerCowRoadblock()) {
-      this.missions.showSubtitle(pickRandom(STREET_SCENE_LINES.cowRoadblock), 3.8);
-    }
   }
 
   public continueGame(): void {
@@ -460,6 +516,9 @@ export class GameEngine {
     this.chintu.health = 100;
     this.chintu.hunger = 80;
     this.chintu.stamina = 100;
+    this.raceActive = false;
+    this.npcs.stopGullyRace();
+    this.world.setActiveRaceCheckpoint(null);
     this.setMode('playing');
   }
 
@@ -470,6 +529,7 @@ export class GameEngine {
     this.chintu.hunger = 82;
     this.chintu.stamina = 100;
     this.chintu.isKnockedOut = false;
+    this.chintu.setDirty(false, this.save.cosmetics);
     this.physics.teleportPlayer(start);
     this.camRig.snapTo(start);
     if (this.carriedItem) {
@@ -517,7 +577,11 @@ export class GameEngine {
     SaveManager.clearSave();
     this.save = createInitialSave();
     this.missions.save = this.save;
-    this.deliveredSlippers.clear();
+    this.discoveredAreasSet.clear();
+    this.hiddenSlipperStashes.clear();
+    this.ch3StepsDone.clear();
+    this.billiardsChallengeBits.clear();
+    this.ch6Distractions = 0;
     this.chintu.applyCosmetics(this.save.cosmetics);
     this.resetPlayerPosition();
     this.syncMissionBeacon();
@@ -549,7 +613,6 @@ export class GameEngine {
       this.sunLight.castShadow = false;
     } else if (q === 'medium') {
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.05 : 1.5));
-      // On mobile GPUs, use crisp ground contact shadows in Medium so frame rate stays silky 50-60 FPS
       this.renderer.shadowMap.enabled = !isMobile;
       if (!isMobile) {
         this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -649,7 +712,7 @@ export class GameEngine {
         this.skipStoryScene();
       } else {
         this.missions.updateTimers(dt);
-        this.npcs.update(dt * 0.5, this.chintu.position, 0);
+        this.npcs.update(dt * 0.5, this.chintu.position);
         this.world.update(
           dt * 0.5,
           this.chintu.position,
@@ -686,88 +749,202 @@ export class GameEngine {
 
     this.missions.updateTimers(dt);
     this.vehicleBumpCd = Math.max(0, this.vehicleBumpCd - dt);
-    this.updateWantedState(dt);
-
-    // Handle knockout recovery (wake safely on open sidewalk in front of Chai Bandi!)
-    if (this.chintu.isKnockedOut) {
-      this.knockoutTimer -= dt;
-      if (this.knockoutTimer <= 0) {
-        const wakePos = new THREE.Vector3(-9, 0.05, -9.8);
-        this.chintu.isKnockedOut = false;
-        this.chintu.health = 65;
-        this.chintu.hunger = Math.max(50, this.chintu.hunger);
-        this.chintu.stamina = 100;
-        this.chintu.position.copy(wakePos);
-        this.physics.teleportPlayer(wakePos);
-        this.camRig.snapTo(wakePos);
-      }
-      this.chintu.update(dt, inputSnap, this.camRig.yaw, this.physics);
-      this.renderer.render(this.scene, this.camera);
-      return;
-    }
+    this.hoopCheckCd = Math.max(0, this.hoopCheckCd - dt);
+    this.puddleCheckCd = Math.max(0, this.puddleCheckCd - dt);
 
     const { speed } = this.chintu.update(dt, inputSnap, this.camRig.yaw, this.physics);
+    const curArea = this.world.getAreaAt(this.chintu.position.x, this.chintu.position.z);
 
+    // Track exploration discovery of all 6 districts
+    if (!this.discoveredAreasSet.has(curArea)) {
+      this.discoveredAreasSet.add(curArea);
+      this.save.discoveredAreas = Array.from(this.discoveredAreasSet);
+      this.missions.recordActivityBest('act_secret_shortcuts', this.discoveredAreasSet.size);
+      this.missions.addReputation(10, 'exploration');
+    }
+
+    // Update music mood & subtle environment ambience mix!
+    const rainLevel = this.world.weather === 'monsoon' ? 1 : 0;
+    this.audio.updateEnvironmentMix(curArea, this.world.timeOfDay, rainLevel);
+    const activeChases = this.npcs.getActiveChaseCount();
+    const isNearHeist = curArea === 'chicken_centre' || curArea === 'chai_bandi';
+    const nextMood: MusicMood =
+      activeChases > 0 || this.raceActive
+        ? 'chase'
+        : this.chintu.animState === 'sleep' || curArea === 'park'
+        ? 'peaceful'
+        : this.chintu.isSneaking || (this.carriedItem && this.carriedItem.isStealable) || isNearHeist
+        ? 'mischief'
+        : 'neighbourhood';
+    this.audio.updateMusicMood(nextMood);
+
+    // Sleeping, sitting, mud rolling, & puddle splash mechanics
     if (this.chintu.animState === 'sleep') {
-      this.missions.unlockAchievement('unbothered_dog');
       if (!this.wasSleeping) {
         this.wasSleeping = true;
-        this.missions.showSubtitle(pickRandom(STREET_SCENE_LINES.napRoast), 3.4);
+        this.handleSleepTriggered(curArea);
       }
     } else {
       this.wasSleeping = false;
     }
 
-    if (this.npcs.getActiveChaseCount() === 0 && !this.chintu.isKnockedOut) {
-      this.comedyEventTimer -= dt;
-      if (this.comedyEventTimer <= 0) {
-        this.comedyEventTimer = 28 + Math.random() * 10;
-        this.triggerRandomComedyScene();
-      }
+    if (inputSnap.emotePressed === 'roll' && distXZ(this.chintu.position.x, this.chintu.position.z, MUD_PATCH_POS.x, MUD_PATCH_POS.z) < 2.6) {
+      this.chintu.setDirty(true, this.save.cosmetics);
+      this.missions.showSubtitle(
+        { speaker: 'Chintu', text: 'Glourious Gully Mud Bath! Find water & Shake (5)!', mood: 'funny', priority: 2 },
+        2.8
+      );
     }
 
-    if (inputSnap.barkPressed) {
-      const inAction =
-        this.npcs.getActiveChaseCount() > 0 ||
-        this.npcs.dogs.some((d) => d.state === 'rival_challenge');
-      this.chintu.triggerBark(speed > 5.2 || inAction);
-      this.save.stats.barks += 1;
-      this.physics.pushNearbyProps(this.chintu.position, 2.3, 2.2, 1.4, (prop) =>
-        this.handlePropKnock(prop.kind)
+    if (inputSnap.emotePressed === 'shake' && this.chintu.isDirty) {
+      this.chintu.setDirty(false, this.save.cosmetics);
+      this.missions.showSubtitle(
+        { speaker: 'Chintu', text: 'Dry and fluffy once again!', mood: 'friendly', priority: 2 },
+        2.4
       );
-      this.npcs.onPlayerBark(this.chintu.position, false);
-      const bikerPos = this.world.barkAtNearbyBiker(this.chintu.position);
-      if (bikerPos) {
-        this.save.stats.bikersChased += 1;
-        this.missions.addProgress('bark_at_bikers', 1);
-        this.missions.addReputation(14);
-        this.raiseWantedHeat(0.6);
-        this.autoHonkBubble = {
-          pos: bikerPos,
-          text: pickRandom(SHOPKEEPER_LINES.bikerPanic),
-          timer: 2.3,
-        };
-      } else {
-        const vehiclePos = this.world.barkAtNearbyVehicleHonk(this.chintu.position);
-        if (vehiclePos) {
-          this.save.stats.autosHonked += 1;
-          this.autoHonkBubble = {
-            pos: vehiclePos,
-            text: pickRandom(SHOPKEEPER_LINES.autoHonk),
-            timer: 2.0,
-          };
+    }
+
+    if (inputSnap.emotePressed === 'sit') {
+      this.npcs.onPlayerSitOrSleepNear(this.chintu.position, 'sit');
+      this.recordFunnyPoseIfHumansNear();
+    } else if (inputSnap.emotePressed === 'beg' || inputSnap.emotePressed === 'roll') {
+      if (inputSnap.emotePressed === 'beg') {
+        const res = this.npcs.onPlayerBeg(this.chintu.position);
+        if (res.gotTreat) {
+          this.save.stats.biscuitsCaught += 1;
+          this.missions.recordActivityBest('act_biscuit_catch', this.save.stats.biscuitsCaught);
+          this.missions.addProgress('side_biscuit_catcher', 1);
+          this.missions.addReputation(10, 'friendship');
         }
       }
-      this.camRig.triggerShake(0.08, 0.14);
+      this.recordFunnyPoseIfHumansNear();
     }
 
-    if (inputSnap.bitePressed) {
-      this.chintu.triggerBite();
-      const res = this.npcs.onPlayerBite(this.chintu.position);
-      if (res.stunnedHuman || res.hitRival) {
-        this.missions.addReputation(10);
-        if (res.stunnedHuman) this.raiseWantedHeat(1.0);
-        this.camRig.triggerShake(0.14, 0.18);
+    // Agility hoops & Park obstacle course!
+    if (this.hoopCheckCd <= 0 && (speed > 2.2 || !this.chintu.grounded)) {
+      for (let i = 0; i < AGILITY_HOOPS.length; i++) {
+        const h = AGILITY_HOOPS[i];
+        if (distXZ(this.chintu.position.x, this.chintu.position.z, h.x, h.z) < 1.35) {
+          this.hoopCheckCd = 1.2;
+          this.clearedHoops.add(i);
+          this.missions.recordActivityBest('act_park_obstacles', this.clearedHoops.size);
+          this.audio.playPickup();
+          this.missions.addReputation(8, 'challenges');
+          if (!this.billiardsChallengeBits.has('hoop') && this.save.storyChapter === 4) {
+            this.billiardsChallengeBits.add('hoop');
+            this.syncBilliChallengeProgress();
+            this.missions.showSubtitle(
+              { speaker: 'Billi Rani', text: 'Hmph. One hoop cleared. Shocking agility.', mood: 'funny', priority: 3 },
+              2.8
+            );
+          }
+          break;
+        }
+      }
+    }
+
+    // Puddle splashing check
+    if (this.puddleCheckCd <= 0 && speed > 3.2) {
+      for (const it of this.interactions.items) {
+        if (it.category === 'water' && distXZ(this.chintu.position.x, this.chintu.position.z, it.position.x, it.position.z) < 1.35) {
+          this.puddleCheckCd = 1.6;
+          this.chintu.setWet();
+          this.audio.playSplash();
+          if (!this.splashedPuddles.has(it.id)) {
+            this.splashedPuddles.add(it.id);
+            this.save.stats.puddlesSplashed += 1;
+            this.missions.addProgress('side_park_splash', 1);
+            this.missions.recordActivityBest('act_puddle_splash', this.save.stats.puddlesSplashed);
+          }
+          break;
+        }
+      }
+    }
+
+    // Great Gully Race Checkpoints Update
+    if (this.raceActive) {
+      this.raceElapsed += dt;
+      const cp = RACE_CHECKPOINTS[this.raceCheckpoint];
+      if (cp && distXZ(this.chintu.position.x, this.chintu.position.z, cp.x, cp.z) < 2.8) {
+        this.raceCheckpoint++;
+        this.audio.playPickup();
+        this.chintu.triggerRaceBoost();
+        if (this.raceCheckpoint >= RACE_CHECKPOINTS.length) {
+          const won = this.raceRivalsFinished === 0;
+          this.raceActive = false;
+          this.npcs.stopGullyRace();
+          this.world.setActiveRaceCheckpoint(null);
+          if (won) {
+            this.save.stats.racesWon += 1;
+            this.missions.recordActivityBest('act_gully_race', this.save.stats.racesWon);
+            this.missions.addProgress('ch7_gully_race', 1);
+            this.missions.addReputation(35, 'challenges');
+          } else {
+            this.missions.addReputation(15, 'challenges');
+            this.missions.showBanner(
+              'Great Gully Finish!',
+              `Finished in ${this.raceElapsed.toFixed(1)}s! Bark at Sheru in Gully Park for a rematch!`,
+              'comedy',
+              4.2
+            );
+          }
+        } else {
+          this.world.setActiveRaceCheckpoint(this.raceCheckpoint);
+        }
+      }
+    }
+
+    // Player Actions
+    if (inputSnap.barkPressed) {
+      this.chintu.triggerBark(speed > 5.2 || activeChases > 0);
+      this.save.stats.barks += 1;
+      this.physics.pushNearbyProps(this.chintu.position, 2.3, 2.2, 1.4, (prop) =>
+        this.handlePropKnock(prop.kind, prop.mesh.position)
+      );
+      this.npcs.onPlayerBark(this.chintu.position, false);
+
+      // Start Great Gully Race if barking at Sheru in Gully Park!
+      const sheru = this.npcs.dogs.find((d) => d.id === 'sheru');
+      if (
+        !this.raceActive &&
+        sheru &&
+        distXZ(sheru.position.x, sheru.position.z, this.chintu.position.x, this.chintu.position.z) < 4.0
+      ) {
+        this.startGullyRace();
+      }
+
+      if (this.save.storyChapter === 6 && curArea === 'colony') {
+        const ramu = this.npcs.humans.find((h) => h.id === 'ramu');
+        if (ramu && distXZ(ramu.position.x, ramu.position.z, this.chintu.position.x, this.chintu.position.z) > 5.0) {
+          this.registerCh6Distraction('Lured Ramu across the courtyard with strategic barking!');
+        }
+      }
+
+      const bikerPos = this.world.barkAtNearbyBiker(this.chintu.position);
+      if (bikerPos) {
+        this.missions.addReputation(6, 'mischief');
+        this.autoHonkBubble = {
+          pos: bikerPos,
+          text: 'Arrey! Side-stand up and zooming!',
+          timer: 2.2,
+        };
+      }
+      this.camRig.triggerShake(0.06, 0.12);
+    }
+
+    if (inputSnap.playPressed) {
+      this.chintu.triggerPlay();
+      const res = this.npcs.onPlayerPlayBow(this.chintu.position);
+      if (res.playedWithDog || res.nudgedHuman) {
+        this.recordFunnyPoseIfHumansNear();
+      }
+      const nearBall = this.interactions.items.find(
+        (it) =>
+          it.category === 'ball' &&
+          distXZ(it.position.x, it.position.z, this.chintu.position.x, this.chintu.position.z) < 3.0
+      );
+      if (nearBall) {
+        this.director.onParkBallDisaster(nearBall.position, this.npcs);
       }
     }
 
@@ -777,44 +954,72 @@ export class GameEngine {
       );
       this.chintu.triggerMark();
       this.save.stats.territoriesMarked += 1;
-      this.missions.addReputation(nearPole ? 8 : 3);
-      this.npcs.triggerTerritoryReaction(this.chintu.position);
-      this.missions.showSubtitle(
-        nearPole ? 'Marked street pole! Chintupuram knows who runs this block!' : 'Marked territory!',
-        2.4
-      );
+      this.missions.addReputation(nearPole ? 8 : 3, 'exploration');
     }
 
     if (inputSnap.howlPressed) {
       this.chintu.triggerHowl();
       this.npcs.onPlayerBark(this.chintu.position, true);
+      const packFollowers = this.npcs.dogs.filter((d) => d.befriended).length;
+      if (packFollowers > 0) {
+        this.missions.recordActivityBest('act_pack_howl', packFollowers);
+      }
+      // Chapter 10 Chief Happiness Officer Podium Howl!
+      if (
+        this.save.storyChapter >= 10 &&
+        distXZ(this.chintu.position.x, this.chintu.position.z, PODIUM_POS.x, PODIUM_POS.z) < 3.4
+      ) {
+        this.missions.addProgress('ch10_king_celebration', 1);
+      }
     }
 
     if (inputSnap.sniffPressed) {
       this.chintu.triggerSniff();
+      // Reveal nearby scent clues for Ch4 & hidden treats!
+      for (const it of this.interactions.items) {
+        if (
+          !it.collected &&
+          (it.isFood || it.category === 'cache' || it.category === 'dig_spot' || it.category === 'tiffin' || it.category === 'ball') &&
+          distXZ(it.position.x, it.position.z, this.chintu.position.x, this.chintu.position.z) < 6.5
+        ) {
+          this.scentFinds.add(it.id);
+          this.missions.recordActivityBest('act_scent_trail', this.scentFinds.size);
+          this.missions.recordActivityBest('act_food_hunt', this.scentFinds.size);
+          if (it.id === 'park_clue_biscuit' && this.save.storyChapter === 4 && !this.billiardsChallengeBits.has('scent')) {
+            this.billiardsChallengeBits.add('scent');
+            this.syncBilliChallengeProgress();
+            this.missions.showSubtitle(
+              { speaker: 'Billi Rani', text: 'Found my hidden biscuit! Fine, nose works.', mood: 'curious', priority: 3 },
+              3.0
+            );
+          }
+        }
+      }
     }
 
     if (inputSnap.unfollowPressed) {
-      const res = this.npcs.togglePackFollowNearby(this.chintu.position);
+      const res = this.npcs.togglePackFollow(this.chintu.position);
       if (res.mode === 'unfollow') {
         this.audio.playBark(0.95, 0.35);
-        this.missions.showSubtitle(`Told ${res.name} to unfollow & chill here! (Press U anytime to call back)`, 2.8);
+        this.missions.showSubtitle(
+          { speaker: res.name, text: 'Staying right here! Press U anytime to roll again.', mood: 'friendly', priority: 2 },
+          2.6
+        );
       } else if (res.mode === 'follow') {
-        this.audio.playBark(1.05, 0.42);
-        this.missions.showSubtitle(`Recalled ${res.name} back to Chintu's Street Pack!`, 2.5);
+        this.audio.playPlayfulYip();
+        this.missions.showSubtitle(
+          { speaker: res.name, text: 'Pack squad back on four legs!', mood: 'friendly', priority: 2 },
+          2.4
+        );
       }
       this.emitHud();
-    }
-
-    if (inputSnap.emotePressed === 'beg' || inputSnap.emotePressed === 'roll') {
-      this.npcs.onPlayerTrick(this.chintu.position, inputSnap.emotePressed);
     }
 
     if (inputSnap.dropPressed && this.carriedItem) {
       this.dropCarriedItem();
     }
 
-    const nearItem = this.interactions.findNearestInteractable(this.chintu.position, 2.3);
+    const nearItem = this.interactions.findNearestInteractable(this.chintu.position, 2.35);
     if (nearItem && !this.discoveredItems.has(nearItem.id)) {
       this.discoveredItems.add(nearItem.id);
       this.save.stats.objectsDiscovered = this.discoveredItems.size;
@@ -828,40 +1033,49 @@ export class GameEngine {
       this.npcs.checkMunnaBallReturn(this.chintu.position, 'ball');
     }
 
-    if (this.world.weather === 'monsoon' && Math.random() < dt * 0.15) {
+    if (this.world.weather === 'monsoon' && Math.random() < dt * 0.12) {
       this.chintu.setWet();
     }
 
     this.physicsAccum += dt;
     while (this.physicsAccum >= 1 / 60) {
-      this.physics.step(this.chintu.position, speed, (prop) => this.handlePropKnock(prop.kind));
+      this.physics.step(this.chintu.position, speed, (prop) =>
+        this.handlePropKnock(prop.kind, prop.mesh.position)
+      );
       this.physicsAccum -= 1 / 60;
     }
 
     this.interactions.update(dt, this.chintu.sniffTimer > 0, now * 0.001);
-    this.npcs.update(dt, this.chintu.position, speed);
+    this.npcs.update(dt, this.chintu.position);
+    this.director.update(
+      dt,
+      curArea,
+      activeChases,
+      this.chintu.animState === 'sleep',
+      this.chintu.position,
+      this.npcs
+    );
 
     this.world.update(
       dt,
       this.chintu.position,
       this.settings.weatherMode,
       (vPos) => {
-        this.save.stats.autosHonked += 1;
-        this.camRig.triggerShake(0.12, 0.2);
         this.autoHonkBubble = {
           pos: vPos,
-          text: pickRandom(SHOPKEEPER_LINES.autoHonk),
-          timer: 2.0,
+          text: PAVAN_LINES.cowBlock,
+          timer: 2.2,
         };
-        this.missions.checkStatsAchievements();
       },
       (vPos) => {
         if (this.vehicleBumpCd <= 0) {
-          this.vehicleBumpCd = 2.0;
-          const ko = this.chintu.takeDamage(18, vPos);
-          this.camRig.triggerShake(0.22, 0.25);
-          this.missions.showSubtitle('Watch out for MG Bazaar traffic!', 2.4);
-          if (ko) this.triggerKnockout();
+          this.vehicleBumpCd = 2.4;
+          this.chintu.triggerStartleHop(vPos);
+          this.camRig.triggerShake(0.16, 0.2);
+          this.missions.showSubtitle(
+            { speaker: 'Auto Pavan', text: PAVAN_LINES.suddenRun, mood: 'funny', priority: 2 },
+            2.4
+          );
         }
       },
       this.npcs.getActiveCowRoadPos(),
@@ -902,50 +1116,162 @@ export class GameEngine {
     }
   };
 
-  private handlePropKnock(kind: string): void {
+  private handleSleepTriggered(area: AreaId): void {
+    this.save.stats.napsTaken += 1;
+    this.missions.addReputation(8, 'exploration');
+    this.npcs.onPlayerSitOrSleepNear(this.chintu.position, 'sleep');
+    this.director.onSleepingInPublic(area);
+
+    for (const nap of NAP_SPOTS) {
+      if (distXZ(this.chintu.position.x, this.chintu.position.z, nap.pos.x, nap.pos.z) < 3.4) {
+        if (!this.visitedNapSpots.has(nap.id)) {
+          this.visitedNapSpots.add(nap.id);
+          this.missions.addProgress('side_best_napper', 1);
+          this.missions.recordActivityBest('act_best_nap', this.visitedNapSpots.size);
+        }
+        if (nap.id === 'nap_garden' && this.save.storyChapter === 6 && this.ch6Distractions >= 2) {
+          this.missions.addProgress('ch6_watchman_distraction', 2);
+        }
+      }
+    }
+    this.missions.checkStatsAchievements();
+  }
+
+  private registerCh6Distraction(msg: string): void {
+    if (this.save.storyChapter !== 6 || this.ch6Distractions >= 2) return;
+    this.ch6Distractions += 1;
+    this.missions.addProgress('ch6_watchman_distraction', 1);
+    this.missions.showSubtitle(
+      { speaker: 'Distraction!', text: `${msg} Now go Sleep (2) on the Colony Flower Garden Mat!`, mood: 'funny', priority: 3 },
+      3.5
+    );
+  }
+
+  private recordFunnyPoseIfHumansNear(): void {
+    const nearHuman = this.npcs.humans.some(
+      (h) => h.state !== 'chase' && distXZ(h.position.x, h.position.z, this.chintu.position.x, this.chintu.position.z) < 6.5
+    );
+    if (!nearHuman) return;
+    this.funnyPoseCount += 1;
+    this.missions.recordActivityBest('act_funny_poses', this.funnyPoseCount);
+    this.missions.addReputation(6, 'friendship');
+  }
+
+  private syncChaiDealProgress(): void {
+    const m = this.save.missions['ch3_chai_deal'];
+    if (!m || m.completed) return;
+    const needed = Math.max(0, this.ch3StepsDone.size - m.progress);
+    if (needed > 0) this.missions.addProgress('ch3_chai_deal', needed);
+  }
+
+  private syncBilliChallengeProgress(): void {
+    const m = this.save.missions['ch4_billi_challenge'];
+    if (!m || m.completed) return;
+    const needed = Math.max(0, this.billiardsChallengeBits.size - m.progress);
+    if (needed > 0) {
+      this.missions.addProgress('ch4_billi_challenge', needed);
+      if (this.billiardsChallengeBits.size >= 3) {
+        this.save.catBefriended = true;
+        this.npcs.unlockBilliFriendship();
+        this.missions.checkStatsAchievements();
+      }
+    }
+  }
+
+  private startGullyRace(): void {
+    if (this.raceActive) return;
+    this.raceActive = true;
+    this.raceCheckpoint = 0;
+    this.raceElapsed = 0;
+    this.raceRivalsFinished = 0;
+    this.world.setActiveRaceCheckpoint(0);
+    this.npcs.startGullyRace();
+    this.chintu.triggerRaceBoost();
+    this.missions.showBanner(
+      '🏁 THE GREAT GULLY RACE!',
+      'Follow the glowing green park checkpoints! Sprint (Shift)!',
+      'story',
+      3.8
+    );
+  }
+
+  private handlePropKnock(kind: string, pos: THREE.Vector3): void {
     this.audio.playImpact(kind === 'bucket' ? 'bucket' : kind === 'chair' ? 'wood' : 'thud', 0.7);
-    this.camRig.triggerShake(0.09, 0.16);
-    this.save.stats.bucketsKnocked += 1;
-    this.missions.addReputation(5);
-    const area = this.world.getAreaAt(this.chintu.position.x, this.chintu.position.z);
-    if (kind === 'bucket' && area === 'colony') {
-      this.missions.addProgress('watchman_problem', 1);
-      this.npcs.triggerBucketChaos(area);
+    this.camRig.triggerShake(0.08, 0.14);
+    if (kind === 'basket') {
+      this.save.stats.basketsScattered += 1;
+      this.missions.addProgress('side_tomato_chaos', 1);
+      this.missions.recordActivityBest('act_basket_chaos', this.save.stats.basketsScattered);
+      this.missions.addReputation(10, 'mischief');
+      this.director.onMarketBasketBumped(pos, this.npcs);
+    } else {
+      this.save.stats.bucketsKnocked += 1;
+      this.missions.addReputation(5, 'mischief');
+      const area = this.world.getAreaAt(this.chintu.position.x, this.chintu.position.z);
+      if (area === 'colony' && this.save.storyChapter === 6) {
+        this.registerCh6Distraction('Knocked over a noisy Colony bucket!');
+      }
     }
     this.missions.checkStatsAchievements();
   }
 
   private async handleInteract(nearItem: WorldItem | null): Promise<void> {
-    // 1. Check connectable / mateable dog nearby first (when not holding food to eat)
-    const dogTarget = this.npcs.findConnectableDogNearby(this.chintu.position);
-    if (dogTarget && (!this.carriedItem || !this.carriedItem.isFood)) {
-      const res = await this.npcs.connectOrCourtDog(dogTarget, this.chintu.position);
-      if (res === 'need_tasks') {
-        this.missions.showSubtitle(
-          `${dogTarget.name}: ${this.npcs.getCourtshipStatusText(dogTarget)}`,
-          3.8
-        );
-      }
+    // 1. Check Sheru race trigger
+    const sheru = this.npcs.dogs.find((d) => d.id === 'sheru');
+    if (
+      !this.raceActive &&
+      sheru &&
+      this.save.storyChapter === 7 &&
+      distXZ(sheru.position.x, sheru.position.z, this.chintu.position.x, this.chintu.position.z) < 3.2 &&
+      !this.carriedItem
+    ) {
+      this.startGullyRace();
       return;
     }
 
-    // 2. If carrying food, pressing E eats it!
+    // 2. Check Friendly Dog connection
+    const dogTarget = this.npcs.getNearestConnectableDog(this.chintu.position);
+    if (dogTarget && (!this.carriedItem || !this.carriedItem.isFood)) {
+      this.npcs.befriendDog(dogTarget);
+      return;
+    }
+
+    // 3. Slipper Stashing at Colony Stash Spots (Ch2)
+    if (this.carriedItem && this.carriedItem.category === 'slipper') {
+      const stashIdx = this.interactions.findNearestSlipperStash(this.chintu.position, this.hiddenSlipperStashes.size);
+      if (stashIdx !== -1 && !this.hiddenSlipperStashes.has(stashIdx)) {
+        const spot = SLIPPER_STASH_SPOTS[stashIdx];
+        this.hiddenSlipperStashes.add(stashIdx);
+        this.interactions.dropItemAt(this.carriedItem, spot.x, spot.z);
+        this.carriedItem.collected = true;
+        this.carriedItem.mesh.visible = false;
+        this.carriedItem = null;
+        this.chintu.setCarriedItem(null);
+        this.save.stats.slippersHidden += 1;
+        this.missions.recordActivityBest('act_slipper_stash', this.save.stats.slippersHidden);
+        this.missions.addProgress('ch2_chappal_syndicate', 1);
+        this.missions.addReputation(15, 'collecting');
+        this.audio.playPickup();
+        this.missions.showSubtitle(
+          { speaker: 'Chintu', text: `Chappal safely archived in bush #${this.hiddenSlipperStashes.size}!`, mood: 'funny', priority: 3 },
+          2.6
+        );
+        return;
+      }
+    }
+
+    // 4. Eating carried food (NOT Lost Tiffin—that's for Pavan!)
     if (this.carriedItem && this.carriedItem.isFood) {
       const eaten = this.carriedItem;
       this.chintu.feed(eaten.nutrition, eaten.healthBonus);
       this.save.stats.foodEaten += 1;
-      this.missions.addReputation(8);
-      if (eaten.category === 'chicken') {
-        this.missions.addProgress('great_chicken_heist', 1);
-      } else if (eaten.category === 'golden_platter') {
-        this.missions.addProgress('babu_alley_platter', 1);
-      } else if (eaten.category === 'biscuit') {
-        if (eaten.id.startsWith('thrown_biscuit')) {
-          this.save.stats.biscuitsCaught += 1;
-          this.missions.addProgress('biscuit_catcher', 1);
-        } else {
-          this.missions.addProgress('steal_biscuit', 1);
-        }
+      this.missions.addReputation(8, 'mischief');
+      if (eaten.category === 'chicken' || eaten.category === 'golden_platter') {
+        this.missions.addProgress('ch1_chicken_heist', 1);
+      } else if (eaten.category === 'biscuit' && eaten.id.startsWith('thrown_biscuit')) {
+        this.save.stats.biscuitsCaught += 1;
+        this.missions.recordActivityBest('act_biscuit_catch', this.save.stats.biscuitsCaught);
+        this.missions.addProgress('side_biscuit_catcher', 1);
       }
       this.interactions.consumeItem(eaten);
       this.carriedItem = null;
@@ -954,20 +1280,44 @@ export class GameEngine {
       return;
     }
 
+    // 5. Dropping Lost Tiffin / Chai items / Market greens right next to recipient on E!
+    if (this.carriedItem) {
+      this.dropCarriedItem();
+      return;
+    }
+
     if (!nearItem) return;
 
-    // 3. Trash can raid!
+    // 6. Babu's Decoy Empty Plate Prank!
+    if (nearItem.category === 'decoy_plate') {
+      this.save.worldFlags.decoySprung = true;
+      this.decoyTriggerDone = true;
+      this.chintu.triggerWag();
+      this.npcs.triggerDecoyPlateReaction(this.chintu.position);
+      this.missions.addReputation(12, 'mischief');
+      this.missions.showBanner(
+        'DECOY CHICKEN PLATE!',
+        BABU_LINES.decoySpring,
+        'comedy',
+        4.2
+      );
+      return;
+    }
+
+    // 7. Trash can raid!
     if (nearItem.category === 'trashcan') {
       if (nearItem.raided) return;
       this.audio.playImpact('bucket', 0.85);
-      this.camRig.triggerShake(0.14, 0.2);
+      this.camRig.triggerShake(0.12, 0.18);
       this.chintu.triggerEmote('dig');
       await this.interactions.raidTrashCan(nearItem);
       this.save.stats.trashRaided += 1;
-      this.missions.addProgress('trash_king', 1);
-      this.missions.addReputation(8);
-      this.missions.showSubtitle('Raided Trash Can! Sniff/eat the spilled scraps!', 2.6);
-      if (Math.random() < 0.3) this.audio.playCatMeow(true);
+      this.missions.addProgress('side_trash_king', 1);
+      this.missions.addReputation(8, 'exploration');
+      this.missions.showSubtitle(
+        { speaker: 'Chintu', text: 'Gourmet street buffet unlocked! Sniff the tasty scraps!', mood: 'funny', priority: 2 },
+        2.5
+      );
       this.missions.checkStatsAchievements();
       return;
     }
@@ -976,7 +1326,10 @@ export class GameEngine {
       this.chintu.feed(12, 12);
       this.chintu.setWet();
       this.audio.playSplash();
-      this.missions.showSubtitle('Refreshing drink! Press 5 to shake water off.', 2.4);
+      this.missions.showSubtitle(
+        { speaker: 'Chintu', text: 'Cool refreshment! Press 5 to shake wet fur!', mood: 'friendly', priority: 2 },
+        2.2
+      );
       return;
     }
 
@@ -986,20 +1339,17 @@ export class GameEngine {
       nearItem.mesh.visible = false;
       this.chintu.triggerEmote('dig');
       this.save.stats.digsCompleted += 1;
+      this.missions.recordActivityBest('act_treasure_dig', this.save.stats.digsCompleted);
       this.chintu.feed(nearItem.nutrition, nearItem.healthBonus);
-      this.missions.addReputation(18);
-      if (nearItem.id === 'hidden_food_cache') {
-        this.missions.addProgress('hidden_food_cache', 1);
-      } else {
-        this.missions.showSubtitle('Found a buried bone treat!', 2.5);
-      }
+      this.missions.addReputation(16, 'collecting');
+      this.missions.showSubtitle(
+        { speaker: 'Chintu', text: `Unearthed ${nearItem.label}! Freshly buried treasure!`, mood: 'friendly', priority: 2 },
+        2.6
+      );
       return;
     }
 
-    if (this.carriedItem) {
-      this.dropCarriedItem();
-    }
-
+    // 8. Pick up item into Chintu's mouth!
     nearItem.carriedBy = 'chintu';
     nearItem.mesh.visible = false;
     this.carriedItem = nearItem;
@@ -1009,23 +1359,27 @@ export class GameEngine {
 
     if (nearItem.category === 'chicken' || nearItem.category === 'golden_platter') {
       this.save.stats.chickenStolen += 1;
-      this.missions.addReputation(12);
+      this.missions.addReputation(12, 'mischief');
+      this.director.onChickenStolen(this.chintu.position, this.npcs);
     } else if (nearItem.category === 'slipper') {
       this.save.stats.slippersStolen += 1;
-      this.missions.addReputation(10);
+      this.missions.addReputation(10, 'collecting');
+      this.npcs.onSlipperStolen(this.chintu.position);
+      this.director.onSlipperStolen();
+    } else if (nearItem.category === 'tiffin') {
+      this.missions.showSubtitle(
+        {
+          speaker: 'Chintu',
+          text: 'Sizzling paneer omelette inside... MUST NOT EAT! Carry to Auto Pavan (drop near his auto)!',
+          mood: 'funny',
+          priority: 3,
+        },
+        4.2
+      );
     }
 
-    if (nearItem.isStealable) {
-      const area = this.world.getAreaAt(this.chintu.position.x, this.chintu.position.z);
-      this.npcs.triggerTheftReaction(
-        nearItem.ownerNpcId,
-        this.chintu.isSneaking,
-        area,
-        nearItem.category === 'golden_platter'
-      );
-      if (!this.chintu.isSneaking || nearItem.category === 'golden_platter') {
-        this.raiseWantedHeat(nearItem.category === 'golden_platter' ? 1.5 : 0.85);
-      }
+    if (nearItem.isStealable && nearItem.ownerNpcId) {
+      this.npcs.onPlayerStealFrom(nearItem.ownerNpcId, nearItem.label, this.chintu.position);
     }
     this.missions.checkStatsAchievements();
   }
@@ -1039,62 +1393,107 @@ export class GameEngine {
     this.carriedItem = null;
     this.chintu.setCarriedItem(null);
 
-    if (item.isFood || item.category === 'slipper') {
-      this.npcs.onPlayerDroppedItem(item);
+    const dropRes = this.npcs.onPlayerDroppedItem(item, this.chintu.position);
+
+    if (dropRes.deliveredTiffin) {
+      this.interactions.consumeItem(item);
+      this.missions.addProgress('ch8_lost_tiffin', 1);
+      this.missions.unlockAchievement('good_boy_verified');
+      return;
     }
 
-    const dropArea = this.world.getAreaAt(dropX, dropZ);
-    if (item.category === 'slipper' && dropArea === 'park' && !this.deliveredSlippers.has(item.id)) {
-      this.deliveredSlippers.add(item.id);
-      this.missions.addProgress('stolen_slippers', 1);
-      this.missions.showSubtitle('Dropped chappal in Gully Park!', 2.5);
+    if (dropRes.deliveredChaiItem) {
+      this.interactions.consumeItem(item);
+      this.ch3StepsDone.add(dropRes.deliveredChaiItem);
+      this.syncChaiDealProgress();
+      return;
+    }
+
+    if (dropRes.movedCow) {
+      this.interactions.consumeItem(item);
+      return;
+    }
+
+    // Ch4 Billi Challenge ball drop near Billi Rani
+    const billi = this.npcs.cats.find((c) => c.id === 'cat_billi');
+    if (
+      item.category === 'ball' &&
+      billi &&
+      this.save.storyChapter === 4 &&
+      distXZ(dropX, dropZ, billi.position.x, billi.position.z) < 4.5
+    ) {
+      this.billiardsChallengeBits.add('cat_ball');
+      this.syncBilliChallengeProgress();
+    }
+
+    // Ch2 Slipper Stash check if dropped inside stash zone
+    if (item.category === 'slipper') {
+      const stashIdx = this.interactions.findNearestSlipperStash(this.chintu.position, this.hiddenSlipperStashes.size);
+      if (stashIdx !== -1 && !this.hiddenSlipperStashes.has(stashIdx)) {
+        this.hiddenSlipperStashes.add(stashIdx);
+        item.collected = true;
+        item.mesh.visible = false;
+        this.save.stats.slippersHidden += 1;
+        this.missions.recordActivityBest('act_slipper_stash', this.save.stats.slippersHidden);
+        this.missions.addProgress('ch2_chappal_syndicate', 1);
+        this.missions.addReputation(15, 'collecting');
+      }
     }
   }
 
   public triggerMobileEmote(emote: DogEmote): void {
     this.input.triggerEmote(emote);
-    if (emote === 'beg' || emote === 'roll') {
-      this.npcs.onPlayerTrick(this.chintu.position, emote);
-    }
   }
 
   public emitHud(): void {
     const area = this.world.getAreaAt(this.chintu.position.x, this.chintu.position.z);
     const rank = getRankForRep(this.save.reputation);
-    const near = this.interactions?.findNearestInteractable(this.chintu.position, 2.3) ?? null;
-    const nearDog = this.npcs?.findConnectableDogNearby(this.chintu.position) ?? null;
-    const chases = this.npcs?.getActiveChaseCount() ?? 0;
+    const near = this.interactions?.findNearestInteractable(this.chintu.position, 2.35) ?? null;
+    const nearDog = this.npcs?.getNearestConnectableDog(this.chintu.position) ?? null;
+    const chaseInfo = this.npcs ? this.npcs.getActiveChaseInfo() : { count: 0, chaserName: null };
+
+    const nearStash =
+      this.carriedItem?.category === 'slipper' &&
+      this.interactions.findNearestSlipperStash(this.chintu.position, this.hiddenSlipperStashes.size) !== -1;
 
     let interactPrompt: string | null = null;
     let secondaryPrompt: string | null = null;
 
     if (this.carriedItem) {
-      if (this.carriedItem.isFood) {
+      if (this.carriedItem.category === 'slipper' && nearStash) {
+        interactPrompt = '[E] Hide Chappal in Colony Stash';
+      } else if (this.carriedItem.isFood) {
         interactPrompt = `[E] Eat ${this.carriedItem.label}`;
       }
       secondaryPrompt = `[X] Drop ${this.carriedItem.label}`;
     }
 
-    if (!interactPrompt && nearDog) {
-      if (nearDog.isMateable) {
-        interactPrompt =
-          nearDog.affection >= 100
-            ? `[E] Mate with ${nearDog.name} ♥`
-            : `${nearDog.name} (${this.npcs.getCourtshipStatusText(nearDog)})`;
-      } else {
-        interactPrompt = `[E] Connect with ${nearDog.name} (Pack Ally)`;
-      }
+    const sheru = this.npcs?.dogs.find((d) => d.id === 'sheru');
+    if (
+      !interactPrompt &&
+      !this.raceActive &&
+      sheru &&
+      this.save.storyChapter === 7 &&
+      distXZ(sheru.position.x, sheru.position.z, this.chintu.position.x, this.chintu.position.z) < 3.4
+    ) {
+      interactPrompt = '[E] / [F] Start The Great Gully Race!';
     }
 
-      if (!interactPrompt && near) {
+    if (!interactPrompt && nearDog) {
+      interactPrompt = `[E] Befriend ${nearDog.name} (Pack Buddy)`;
+    }
+
+    if (!interactPrompt && near) {
       if (near.category === 'chicken' || near.category === 'golden_platter') {
         interactPrompt = `[E] Steal ${near.label}!`;
+      } else if (near.category === 'decoy_plate') {
+        interactPrompt = this.decoyTriggerDone ? '[E] Inspect Empty Plate' : "[E] Grab Babu's 'Special' Dish!";
       } else if (near.category === 'biscuit') {
-        interactPrompt = `[E] Snatch ${near.label}!`;
+        interactPrompt = `[E] ${near.isStealable ? 'Snatch' : 'Pick up'} ${near.label}`;
       } else if (near.category === 'trashcan') {
-        interactPrompt = `[E] Raid Street Trash Can`;
+        interactPrompt = '[E] Raid Street Trash Can';
       } else if (near.category === 'slipper') {
-        interactPrompt = `[E] Steal ${near.label}`;
+        interactPrompt = `[E] Confiscate ${near.label}`;
       } else if (near.category === 'water') {
         interactPrompt = `[E] Drink ${near.label}`;
       } else if (near.category === 'cache' || near.category === 'dig_spot') {
@@ -1107,90 +1506,62 @@ export class GameEngine {
     const followingCount = this.npcs ? this.npcs.dogs.filter((d) => d.befriended && d.following).length : 0;
     if (!secondaryPrompt) {
       const packDog = this.npcs?.findToggleablePackDogNearby(this.chintu.position) ?? null;
-      if (nearDog?.isMateable && !nearDog.mated && followingCount > 0) {
-        secondaryPrompt = '[U] Dismiss Pack for Privacy';
-      } else if (packDog) {
+      if (packDog) {
         secondaryPrompt = packDog.following
-          ? `[U] Unfollow ${packDog.name}`
+          ? `[U] Tell ${packDog.name} to Stay`
           : `[U] Call ${packDog.name} to Follow`;
       }
     }
 
-    // Crisp speech bubbles & rival HP pips ONLY for close, active interactions
+    const nearHuman =
+      this.npcs?.humans.some((h) => distXZ(h.position.x, h.position.z, this.chintu.position.x, this.chintu.position.z) < 4.5) ??
+      false;
+    const nearCat =
+      this.npcs?.cats.some((c) => distXZ(c.position.x, c.position.z, this.chintu.position.x, this.chintu.position.z) < 5.0) ??
+      false;
+    const contextActions = this.interactions
+      ? this.interactions.getContextualActions({
+          pos: this.chintu.position,
+          nearestItem: near,
+          carriedItem: this.carriedItem,
+          isWet: this.chintu.isWet,
+          nearHuman,
+          nearDog: Boolean(nearDog),
+          nearCat,
+          nearSlipperStash: nearStash,
+        })
+      : [];
+
     const bubbles: SpeechBubble[] = [];
-    const rivalPips: RivalPipOverlay[] = [];
-    if (this.mode === 'playing') {
+    if (this.mode === 'playing' && this.npcs) {
       const w = this.host.clientWidth || window.innerWidth;
       const h = this.host.clientHeight || window.innerHeight;
-      const proj = new THREE.Vector3();
-
-      const pushBubble = (
-        id: string,
-        speaker: string,
-        text: string | null,
-        pos: THREE.Vector3,
-        yOff: number,
-        tone: SpeechBubble['tone']
-      ) => {
-        if (!text || bubbles.length >= 2) return;
-        if (distXZ(pos.x, pos.z, this.chintu.position.x, this.chintu.position.z) > 15) return;
-        proj.set(pos.x, pos.y + yOff, pos.z).project(this.camera);
-        if (proj.z > 1) return;
-        bubbles.push({
-          id,
-          speaker,
-          text,
-          worldX: pos.x,
-          worldY: pos.y + yOff,
-          worldZ: pos.z,
-          screenX: (proj.x * 0.5 + 0.5) * w,
-          screenY: (-proj.y * 0.5 + 0.5) * h,
-          visible: true,
-          tone,
-        });
-      };
-
-      for (const npc of this.npcs.humans) {
-        pushBubble(npc.id, npc.name, npc.speechText, npc.position, 2.05, npc.speechTone);
+      const npcBubbles = this.npcs.getSpeechBubbles(this.camera, w, h);
+      for (const b of npcBubbles) {
+        if (!b.visible) continue;
+        if (distXZ(b.worldX, b.worldZ, this.chintu.position.x, this.chintu.position.z) > 17) continue;
+        bubbles.push(b);
+        if (bubbles.length >= 2) break;
       }
-      for (const dog of this.npcs.dogs) {
-        pushBubble(dog.id, dog.name, dog.speechText, dog.position, 1.05, 'animal');
-        if (
-          dog.state === 'rival_challenge' &&
-          distXZ(dog.position.x, dog.position.z, this.chintu.position.x, this.chintu.position.z) <= 20
-        ) {
-          proj.set(dog.position.x, dog.position.y + 1.08, dog.position.z).project(this.camera);
-          if (proj.z <= 1) {
-            rivalPips.push({
-              id: dog.id,
-              name: dog.name,
-              hp: dog.rivalHp,
-              maxHp: dog.maxHp,
-              screenX: (proj.x * 0.5 + 0.5) * w,
-              screenY: (-proj.y * 0.5 + 0.5) * h,
-            });
-          }
+      if (this.autoHonkBubble && bubbles.length < 2) {
+        const proj = this.autoHonkBubble.pos.clone().setY(1.2).project(this.camera);
+        if (proj.z <= 1) {
+          bubbles.push({
+            id: 'auto_honk',
+            speaker: 'Road Traffic',
+            text: this.autoHonkBubble.text,
+            worldX: this.autoHonkBubble.pos.x,
+            worldY: this.autoHonkBubble.pos.y,
+            worldZ: this.autoHonkBubble.pos.z,
+            screenX: (proj.x * 0.5 + 0.5) * w,
+            screenY: (-proj.y * 0.5 + 0.5) * h,
+            visible: true,
+            tone: 'funny',
+          });
         }
-      }
-      for (const cat of this.npcs.cats) {
-        pushBubble(cat.id, cat.name, cat.speechText, cat.position, 0.85, 'animal');
-      }
-      if (this.npcs.cow?.speechText) {
-        pushBubble('cow_lakshmi', 'Lakshmi the Cow', this.npcs.cow.speechText, this.npcs.cow.pos, 1.55, 'funny');
-      }
-      if (this.autoHonkBubble) {
-        pushBubble(
-          'auto_honk',
-          'Auto Driver',
-          this.autoHonkBubble.text,
-          this.autoHonkBubble.pos,
-          0.9,
-          'angry'
-        );
       }
     }
 
-    // Minimap blips for GTA-style radar
     const blips: MinimapBlip[] = [];
     const activeMission = MISSIONS.find((m) => m.id === this.save.activeMissionId);
     if (activeMission?.markerPos) {
@@ -1200,22 +1571,19 @@ export class GameEngine {
         kind: 'mission',
       });
     }
+    if (this.raceActive && RACE_CHECKPOINTS[this.raceCheckpoint]) {
+      blips.push({
+        x: RACE_CHECKPOINTS[this.raceCheckpoint].x,
+        z: RACE_CHECKPOINTS[this.raceCheckpoint].z,
+        kind: 'activity',
+      });
+    }
     if (this.npcs) {
       for (const h of this.npcs.humans) {
         if (h.state === 'chase') blips.push({ x: h.position.x, z: h.position.z, kind: 'chaser' });
       }
       for (const d of this.npcs.dogs) {
-        if (d.isMateable && !d.mated) blips.push({ x: d.position.x, z: d.position.z, kind: 'mate' });
-        else if (d.state === 'rival_challenge') blips.push({ x: d.position.x, z: d.position.z, kind: 'chaser' });
-      }
-    }
-    if (this.world) {
-      for (const v of this.world.vehicles) {
-        if (v.kind === 'scooter') {
-          const vx = v.axis === 'x' ? v.pos : v.lanePos;
-          const vz = v.axis === 'z' ? v.pos : v.lanePos;
-          blips.push({ x: vx, z: vz, kind: 'biker' });
-        }
+        blips.push({ x: d.position.x, z: d.position.z, kind: d.befriended ? 'friend' : 'dog' });
       }
     }
     if (this.interactions) {
@@ -1229,10 +1597,7 @@ export class GameEngine {
       }
     }
 
-    const wantedStars = this.wantedStars;
-    const wantedEscaping = this.wantedStars > 0 && chases === 0;
     const packCount = this.npcs ? this.npcs.dogs.filter((d) => d.befriended).length : 0;
-
     const storyOverlay: StorySceneOverlay | null = this.storyScene
       ? {
           chapter: this.storyScene.chapter,
@@ -1243,19 +1608,29 @@ export class GameEngine {
         }
       : null;
 
+    const raceStatus: RaceStatusOverlay | null = this.raceActive
+      ? {
+          active: true,
+          checkpoint: this.raceCheckpoint + 1,
+          totalCheckpoints: RACE_CHECKPOINTS.length,
+          elapsedSec: this.raceElapsed,
+          rivalPlaceText: this.raceRivalsFinished === 0 ? '1st Place!' : `${this.raceRivalsFinished + 1}th Place`,
+        }
+      : null;
+
     const snap: GameHudSnapshot = {
       mode: this.mode,
       area,
-      areaName: AREA_NAMES[area],
+      areaName: AREA_DISPLAY_NAMES[area],
       health: Math.round(this.chintu.health),
       hunger: Math.round(this.chintu.hunger),
       stamina: Math.round(this.chintu.stamina),
       reputation: this.save.reputation,
       mischiefXp: this.save.mischiefXp,
-      wantedStars,
-      wantedEscaping,
+      categories: { ...this.save.categories },
       packCount,
       followingCount,
+      catBefriended: this.save.catBefriended,
       rankTitle: rank.title,
       nextRankRep: rank.nextRep,
       animState: this.chintu.animState,
@@ -1263,27 +1638,32 @@ export class GameEngine {
       carriedItemCategory: this.carriedItem?.category ?? null,
       interactPrompt,
       secondaryPrompt,
-      subtitleText: this.missions.subtitle,
-      activeChaseCount: chases,
+      contextActions,
+      subtitle: this.missions.subtitle,
+      activeChaseCount: chaseInfo.count,
+      chasedByName: this.activeChasedBy,
       isWet: this.chintu.isWet,
+      isDirty: this.chintu.isDirty,
       isSniffing: this.chintu.sniffTimer > 0,
       isSneaking: this.chintu.isSneaking,
       isKnockedOut: this.chintu.isKnockedOut,
       damageFlash: this.chintu.damageFlash,
-      hasPuppy: this.save.hasPuppy,
       storyChapter: this.save.storyChapter,
       timeOfDay: this.world?.timeOfDay ?? 'afternoon',
       weather: this.world?.weather ?? 'sunny',
       activeMissionId: this.save.activeMissionId,
       missions: this.save.missions,
+      activityBests: { ...this.save.activityBests },
+      discoveredAreas: [...this.save.discoveredAreas],
       unlockedAchievements: this.save.unlockedAchievements,
       unlockedCosmetics: this.save.unlockedCosmetics,
+      raceStatus,
+      activeChainCaption: this.activeChainCaption,
       stats: { ...this.save.stats },
       playerPos: [this.chintu.position.x, this.chintu.position.y, this.chintu.position.z],
       cameraYaw: this.camRig.yaw,
       minimapBlips: blips,
       speechBubbles: bubbles,
-      rivalPips,
       storyScene: storyOverlay,
       banner: this.missions.banner,
       fps: this.currentFps,

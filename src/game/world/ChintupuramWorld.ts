@@ -45,6 +45,37 @@ export interface TrafficVehicle {
   wheels: THREE.Object3D[];
 }
 
+/** Shared world landmark coordinates for missions, AI, and interactions */
+export const FLOWER_GARDEN_POS = new THREE.Vector3(-25.5, 0, 22);
+export const SLIPPER_STASH_SPOTS: THREE.Vector3[] = [
+  new THREE.Vector3(-15.2, 0, 24.2),
+  new THREE.Vector3(-29.5, 0, 19.2),
+  new THREE.Vector3(-36.0, 0, 26.2),
+];
+export const AGILITY_HOOPS: THREE.Vector3[] = [
+  new THREE.Vector3(-35, 0, -19.5),
+  new THREE.Vector3(-38.5, 0, -23.5),
+  new THREE.Vector3(-35, 0, -27.5),
+];
+export const RACE_CHECKPOINTS: THREE.Vector3[] = [
+  new THREE.Vector3(-22, 0, -14),
+  new THREE.Vector3(-42, 0, -15),
+  new THREE.Vector3(-44, 0, -35),
+  new THREE.Vector3(-25, 0, -36),
+];
+export const PODIUM_POS = new THREE.Vector3(-28, 0, -22);
+export const LAKSHMI_GATE_POS = new THREE.Vector3(-13.8, 0, -10.2);
+export const LAKSHMI_SNACK_TARGET = new THREE.Vector3(-18.5, 0, -13.5);
+export const MUD_PATCH_POS = new THREE.Vector3(-33, 0, -27);
+export const PARKED_AUTO_POS = new THREE.Vector3(4.8, 0, 7.6);
+export const NAP_SPOTS: { id: string; label: string; pos: THREE.Vector3; area: AreaId }[] = [
+  { id: 'nap_chai', label: 'Outside Chai Bandi Table', pos: new THREE.Vector3(-12.5, 0, -10.8), area: 'chai_bandi' },
+  { id: 'nap_ramu', label: 'By Watchman Ramu Post', pos: new THREE.Vector3(-19.5, 0, 15.2), area: 'colony' },
+  { id: 'nap_garden', label: 'Sunny Flower Garden Mat', pos: FLOWER_GARDEN_POS.clone(), area: 'colony' },
+  { id: 'nap_auto', label: "Under Pavan's Parked Auto", pos: PARKED_AUTO_POS.clone(), area: 'main_road' },
+  { id: 'nap_park', label: 'Gully Park Shady Lawn', pos: new THREE.Vector3(-28, 0, -19), area: 'park' },
+];
+
 export class ChintupuramWorld {
   private scene: THREE.Scene;
   private assets: AssetManager;
@@ -53,6 +84,9 @@ export class ChintupuramWorld {
 
   public vehicles: TrafficVehicle[] = [];
   public territoryPoles: THREE.Vector3[] = [];
+  public raceCheckMeshes: THREE.Group[] = [];
+  public podiumGroup: THREE.Group | null = null;
+  public mudMesh: THREE.Mesh | null = null;
   private streetLights: THREE.PointLight[] = [];
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
@@ -369,6 +403,45 @@ export class ChintupuramWorld {
     this.physics.addStaticBox(-16.2, 0.55, 16.8, 0.55, 0.55, 1.0, false);
     this.territoryPoles.push(new THREE.Vector3(-16.2, 0, 16.8));
 
+    // Sunny Colony Flower Garden & Chappal Stash Bushes (Chapters 2 & 6!)
+    const gardenPatch = new THREE.Mesh(
+      new THREE.CircleGeometry(2.6, 18),
+      new THREE.MeshStandardMaterial({ color: 0x558b2f, roughness: 0.9 })
+    );
+    gardenPatch.rotation.x = -Math.PI / 2;
+    gardenPatch.position.set(FLOWER_GARDEN_POS.x, 0.02, FLOWER_GARDEN_POS.z);
+    gardenPatch.receiveShadow = true;
+    const napMat = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, 1.1),
+      new THREE.MeshStandardMaterial({ color: 0xffe082, roughness: 0.85 })
+    );
+    napMat.rotation.x = -Math.PI / 2;
+    napMat.position.set(FLOWER_GARDEN_POS.x, 0.03, FLOWER_GARDEN_POS.z);
+    this.scene.add(gardenPatch, napMat);
+    for (let f = 0; f < 8; f++) {
+      const ang = (f / 8) * Math.PI * 2;
+      const flower = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 6, 6),
+        new THREE.MeshStandardMaterial({ color: f % 2 === 0 ? 0xff9800 : 0xe91e63, roughness: 0.7 })
+      );
+      flower.position.set(
+        FLOWER_GARDEN_POS.x + Math.cos(ang) * 2.1,
+        0.22,
+        FLOWER_GARDEN_POS.z + Math.sin(ang) * 2.1
+      );
+      this.scene.add(flower);
+    }
+
+    for (const sp of SLIPPER_STASH_SPOTS) {
+      const stashMark = new THREE.Mesh(
+        new THREE.TorusGeometry(0.55, 0.06, 6, 16),
+        new THREE.MeshBasicMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.68 })
+      );
+      stashMark.rotation.x = -Math.PI / 2;
+      stashMark.position.set(sp.x, 0.04, sp.z);
+      this.scene.add(stashMark);
+    }
+
     this.addSignBoard(-14.5, 2.6, 13.8, 'SHANTI COLONY', 'Beware: Ramu On Patrol', '#2e7d32', '#fff8e1');
   }
 
@@ -463,13 +536,17 @@ export class ChintupuramWorld {
     this.scene.add(grill, embers);
     this.addSmokePuffs(new THREE.Vector3(cx + 2.1, 1.1, cz + 0.5), 0xe0e0e0, 4);
 
-    // Back-alley crates for Chapter 2 story!
+    // Back-alley crates & stealth cover crates for Chapter 1!
     const crateMat = new THREE.MeshStandardMaterial({ color: 0x8d6e63, roughness: 0.85 });
     const backTable = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.68, 1.2), crateMat);
     backTable.position.set(cx + 4.6, 0.34, cz - 2.0);
     backTable.castShadow = true;
-    this.scene.add(backTable);
+    const sneakCrate = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.85, 1.1), crateMat);
+    sneakCrate.position.set(cx + 3.2, 0.42, cz + 2.2);
+    sneakCrate.castShadow = true;
+    this.scene.add(backTable, sneakCrate);
     this.physics.addStaticBox(cx + 4.6, 0.34, cz - 2.0, 0.9, 0.34, 0.6, false);
+    this.physics.addStaticBox(cx + 3.2, 0.42, cz + 2.2, 0.65, 0.42, 0.55, false);
 
     const awning = new THREE.Mesh(
       new THREE.BoxGeometry(7.0, 0.2, 3.2),
@@ -567,6 +644,76 @@ export class ChintupuramWorld {
     }
 
     this.addSignBoard(-18.5, 2.5, -12, 'GULLY PARK', 'Dogs Welcome • Dig Responsibly', '#2e7d32', '#fff8e1');
+
+    // Mud Patch for playful rolling
+    const mud = new THREE.Mesh(
+      new THREE.CircleGeometry(1.8, 16),
+      new THREE.MeshStandardMaterial({ color: 0x5d4037, roughness: 0.95 })
+    );
+    mud.rotation.x = -Math.PI / 2;
+    mud.position.set(MUD_PATCH_POS.x, 0.025, MUD_PATCH_POS.z);
+    mud.receiveShadow = true;
+    this.scene.add(mud);
+    this.mudMesh = mud;
+
+    // 3 Park Agility Hoops (Billi Rani's Challenge & Obstacle Course!)
+    const hoopMat = new THREE.MeshStandardMaterial({ color: 0xfb8c00, roughness: 0.5 });
+    for (const h of AGILITY_HOOPS) {
+      const hoopGroup = new THREE.Group();
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.85, 0.09, 8, 18), hoopMat);
+      ring.position.y = 0.92;
+      const baseBar = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.12, 0.3), benchMat);
+      baseBar.position.y = 0.06;
+      hoopGroup.add(ring, baseBar);
+      hoopGroup.position.set(h.x, 0, h.z);
+      hoopGroup.rotation.y = Math.PI / 2;
+      this.scene.add(hoopGroup);
+    }
+
+    // 4 Great Gully Race Checkpoints (glow highlighted during active race!)
+    for (const cp of RACE_CHECKPOINTS) {
+      const g = new THREE.Group();
+      const halo = new THREE.Mesh(
+        new THREE.RingGeometry(1.15, 1.55, 24),
+        new THREE.MeshBasicMaterial({ color: 0x00e676, side: THREE.DoubleSide, transparent: true, opacity: 0.72 })
+      );
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.y = 0.05;
+      const pillar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.95, 1.15, 4.5, 16, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0x00e676, side: THREE.DoubleSide, transparent: true, opacity: 0.18, depthWrite: false })
+      );
+      pillar.position.y = 2.25;
+      g.add(halo, pillar);
+      g.position.set(cp.x, 0, cp.z);
+      g.visible = false;
+      this.scene.add(g);
+      this.raceCheckMeshes.push(g);
+    }
+
+    // Chief Happiness Officer Celebration Podium (Chapter 10!)
+    const pod = new THREE.Group();
+    const deck = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.9, 2.2, 0.42, 16),
+      new THREE.MeshStandardMaterial({ color: 0xffd54f, roughness: 0.4 })
+    );
+    deck.position.y = 0.21;
+    const arch = new THREE.Mesh(
+      new THREE.TorusGeometry(2.0, 0.16, 8, 22, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0xff6f00, roughness: 0.5 })
+    );
+    arch.position.y = 0.4;
+    pod.add(deck, arch);
+    pod.position.set(PODIUM_POS.x, 0, PODIUM_POS.z);
+    this.scene.add(pod);
+    this.podiumGroup = pod;
+
+    // Parked Auto-Rickshaw at MG Bazaar Stand beside Pavan!
+    const parkedAuto = this.createAutoRickshawMesh(0x1b5e20);
+    parkedAuto.mesh.position.set(PARKED_AUTO_POS.x, getWalkableSurfaceY(PARKED_AUTO_POS.x, PARKED_AUTO_POS.z), PARKED_AUTO_POS.z);
+    parkedAuto.mesh.rotation.y = -Math.PI * 0.65;
+    this.scene.add(parkedAuto.mesh);
+    this.physics.addStaticBox(PARKED_AUTO_POS.x, 0.9, PARKED_AUTO_POS.z, 0.85, 0.9, 1.35, false);
   }
 
   private buildOverheadPolesAndWires(): void {
@@ -1047,6 +1194,66 @@ export class ChintupuramWorld {
         kind: 'bottle',
       });
     }
+
+    // Sabzi Mandi Interactive Baskets (knock over to launch rolling tomatoes & Sabzi IPL!)
+    for (const [bx, bz] of [
+      [18.5, 16.5],
+      [24.5, 16.5],
+      [20.8, 22.8],
+    ]) {
+      const basketMesh = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.45, 0.32, 0.42, 12),
+        new THREE.MeshStandardMaterial({ color: 0xc68642, roughness: 0.85 })
+      );
+      body.castShadow = true;
+      const tom = new THREE.Mesh(
+        new THREE.SphereGeometry(0.14, 8, 8),
+        new THREE.MeshStandardMaterial({ color: 0xe53935, roughness: 0.4 })
+      );
+      tom.position.set(-0.12, 0.22, 0.05);
+      const tom2 = tom.clone();
+      tom2.position.set(0.14, 0.22, -0.06);
+      basketMesh.add(body, tom, tom2);
+      basketMesh.position.set(bx, 0.22, bz);
+      this.scene.add(basketMesh);
+      this.physics.addDynamicProp({
+        id: `basket_${bx}_${bz}`,
+        mesh: basketMesh,
+        x: bx,
+        y: 0.22,
+        z: bz,
+        hx: 0.42,
+        hy: 0.22,
+        hz: 0.42,
+        mass: 0.75,
+        restitution: 0.35,
+        kind: 'basket',
+      });
+    }
+
+    // Rolling Market Coconut prop!
+    const coco = new THREE.Mesh(
+      new THREE.SphereGeometry(0.2, 10, 10),
+      new THREE.MeshStandardMaterial({ color: 0x4e342e, roughness: 0.85 })
+    );
+    coco.position.set(25.2, 0.2, 17.5);
+    coco.castShadow = true;
+    this.scene.add(coco);
+    this.physics.addDynamicProp({
+      id: 'market_coconut',
+      mesh: coco,
+      x: 25.2,
+      y: 0.2,
+      z: 17.5,
+      hx: 0.2,
+      hy: 0.2,
+      hz: 0.2,
+      mass: 0.45,
+      restitution: 0.65,
+      sphereRadius: 0.2,
+      kind: 'produce',
+    });
   }
 
   private createPlasticBucketMesh(color: number): THREE.Group {
@@ -1122,6 +1329,12 @@ export class ChintupuramWorld {
     this.scene.add(this.rainPoints);
   }
 
+  public setActiveRaceCheckpoint(activeIdx: number | null): void {
+    for (let i = 0; i < this.raceCheckMeshes.length; i++) {
+      this.raceCheckMeshes[i].visible = activeIdx !== null && activeIdx === i;
+    }
+  }
+
   public barkAtNearbyBiker(playerPos: THREE.Vector3): THREE.Vector3 | null {
     for (const v of this.vehicles) {
       if (v.kind !== 'scooter') continue;
@@ -1130,7 +1343,7 @@ export class ChintupuramWorld {
       const d = distXZ(vx, vz, playerPos.x, playerPos.z);
       if (d < 8.5) {
         v.panicTimer = 3.2;
-        this.audio.playScooterRev();
+        this.audio.playScooterPass();
         if (!v.barkedChased) {
           v.barkedChased = true;
           return new THREE.Vector3(vx, 1.6, vz);
@@ -1148,9 +1361,9 @@ export class ChintupuramWorld {
       const vz = v.axis === 'z' ? v.pos : v.lanePos;
       const d = distXZ(vx, vz, playerPos.x, playerPos.z);
       if (d < 7.5 && v.honkCooldown <= 0) {
-        v.honkCooldown = 2.6;
+        v.honkCooldown = 14.0;
         v.panicTimer = Math.max(v.panicTimer, 1.4);
-        this.audio.playAutoHorn();
+        this.audio.playAutoHorn(false);
         return new THREE.Vector3(vx, 1.6, vz);
       }
     }
@@ -1163,7 +1376,7 @@ export class ChintupuramWorld {
     const vx = s.axis === 'x' ? s.pos : s.lanePos;
     const vz = s.axis === 'z' ? s.pos : s.lanePos;
     s.panicTimer = 2.0;
-    this.audio.playScooterRev();
+    this.audio.playScooterPass();
     return new THREE.Vector3(vx, 0, vz);
   }
 
@@ -1314,8 +1527,8 @@ export class ChintupuramWorld {
       const d = distXZ(vx, vz, playerPos.x, playerPos.z);
       const dObs = roadObstaclePos ? distXZ(vx, vz, roadObstaclePos.x, roadObstaclePos.z) : 999;
 
-      const isBlocked = (v.kind === 'auto' || v.kind === 'truck') && (d < 4.5 || dObs < 5.0);
-      const targetSpd = isBlocked ? 0 : v.panicTimer > 0 ? v.baseSpeed * 1.75 : v.baseSpeed;
+      const isBlocked = (v.kind === 'auto' || v.kind === 'truck') && (d < 3.6 || dObs < 4.5);
+      const targetSpd = isBlocked ? 0 : v.panicTimer > 0 ? v.baseSpeed * 1.45 : v.baseSpeed;
       v.speed += (targetSpd - v.speed) * Math.min(1, dt * 6);
 
       if (v.panicTimer > 0) {
@@ -1335,8 +1548,8 @@ export class ChintupuramWorld {
       }
 
       if (isBlocked && v.honkCooldown <= 0) {
-        v.honkCooldown = 4.0;
-        this.audio.playAutoHorn();
+        v.honkCooldown = 14.0;
+        this.audio.playAutoHorn(v.kind === 'scooter');
         onAutoHonk(new THREE.Vector3(vx, 1.5, vz));
       }
 

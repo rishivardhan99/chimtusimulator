@@ -186,7 +186,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
       {/* Footer tip */}
       <div style={{ color: '#f7ead1', fontSize: 13, opacity: 0.9 }}>
-        Tip: Move/Click mouse for 360° 3D look • Scroll to zoom • <strong>F / L-Click</strong> to Bark • <strong>V / R-Click</strong> to Bite!
+        Tip: Move/Click mouse for 360° 3D look • Scroll to zoom • <strong>F / L-Click</strong> to Bark • <strong>V / R-Click</strong> for Play Bow!
       </div>
     </div>
   );

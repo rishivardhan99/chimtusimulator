@@ -3,7 +3,12 @@ import { AreaId, ItemCategory } from '../../types/game';
 import { distXZ } from '../../utils/math';
 import { AssetManager } from '../assets/AssetManager';
 import { PhysicsWorld } from '../physics/PhysicsWorld';
-import { getWalkableSurfaceY } from '../world/ChintupuramWorld';
+import {
+  MUD_PATCH_POS,
+  NAP_SPOTS,
+  SLIPPER_STASH_SPOTS,
+  getWalkableSurfaceY,
+} from '../world/ChintupuramWorld';
 
 export interface WorldItem {
   id: string;
@@ -316,10 +321,11 @@ export class InteractionSystem {
       dugUp: false,
     });
 
-    // 8. Water drinking spots
+    // 8. Water drinking & splashing puddles
     const waterSpots: { id: string; x: number; z: number; area: AreaId; label: string }[] = [
       { id: 'water_chai', x: -5.5, z: -13.5, area: 'chai_bandi', label: 'Cool Matka Water Bowl' },
       { id: 'water_park', x: -29, z: -26, area: 'park', label: 'Park Tap Puddle' },
+      { id: 'water_colony', x: -15.5, z: 19.5, area: 'colony', label: 'Colony Tap Puddle' },
     ];
     for (const w of waterSpots) {
       const puddle = new THREE.Mesh(
@@ -333,7 +339,7 @@ export class InteractionSystem {
         })
       );
       puddle.rotation.x = -Math.PI / 2;
-      puddle.position.set(w.x, 0.03, w.z);
+      puddle.position.set(w.x, getWalkableSurfaceY(w.x, w.z) + 0.03, w.z);
       this.scene.add(puddle);
       this.registerItem({
         id: w.id,
@@ -341,7 +347,7 @@ export class InteractionSystem {
         category: 'water',
         area: w.area,
         mesh: puddle,
-        pos: new THREE.Vector3(w.x, 0.03, w.z),
+        pos: new THREE.Vector3(w.x, getWalkableSurfaceY(w.x, w.z) + 0.03, w.z),
         isFood: false,
         isStealable: false,
         scentColor: 0x29b6f6,
@@ -349,6 +355,314 @@ export class InteractionSystem {
         healthBonus: 12,
       });
     }
+
+    // 9. Babu's Decoy Empty Plate (springs a hilarious prank after thefts!)
+    const decoyMesh = new THREE.Group();
+    const emptyPlate = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.32, 0.26, 0.06, 12),
+      new THREE.MeshStandardMaterial({ color: 0xeceff1, metalness: 0.6, roughness: 0.3 })
+    );
+    const napkin = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.02, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0xffebee, roughness: 0.9 })
+    );
+    napkin.position.y = 0.04;
+    decoyMesh.add(emptyPlate, napkin);
+    decoyMesh.position.set(17.6, 1.0, -12.6);
+    this.scene.add(decoyMesh);
+    this.registerItem({
+      id: 'decoy_plate',
+      label: "Babu's 'Special' Covered Plate",
+      category: 'decoy_plate',
+      area: 'chicken_centre',
+      mesh: decoyMesh,
+      pos: new THREE.Vector3(17.6, 1.0, -12.6),
+      isFood: false,
+      isStealable: false,
+      ownerNpcId: 'babu',
+      scentColor: 0xffab40,
+      nutrition: 0,
+      healthBonus: 0,
+    });
+
+    // 10. Chai Bandi Story Items: Dropped Tea Cup & Rolling Biscuit Jar Lid
+    const cupMesh = new THREE.Group();
+    const cup = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.08, 0.18, 10),
+      new THREE.MeshStandardMaterial({ color: 0xeeeeee, transparent: true, opacity: 0.85, roughness: 0.2 })
+    );
+    cupMesh.add(cup);
+    cupMesh.position.set(-11.8, 0.12, -10.2);
+    this.scene.add(cupMesh);
+    this.registerItem({
+      id: 'chai_dropped_cup',
+      label: 'Dropped Cutting Chai Glass',
+      category: 'tea_cup',
+      area: 'chai_bandi',
+      mesh: cupMesh,
+      pos: new THREE.Vector3(-11.8, 0.12, -10.2),
+      isFood: false,
+      isStealable: false,
+      scentColor: 0xffca28,
+      nutrition: 0,
+      healthBonus: 0,
+    });
+
+    const lidMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.22, 0.06, 14),
+      new THREE.MeshStandardMaterial({ color: 0xd32f2f, roughness: 0.45 })
+    );
+    lidMesh.position.set(-6.6, 0.06, -11.4);
+    this.scene.add(lidMesh);
+    this.registerItem({
+      id: 'chai_biscuit_lid',
+      label: 'Runaway Biscuit Jar Lid',
+      category: 'biscuit_lid',
+      area: 'chai_bandi',
+      mesh: lidMesh,
+      pos: new THREE.Vector3(-6.6, 0.06, -11.4),
+      isFood: false,
+      isStealable: false,
+      scentColor: 0xff7043,
+      nutrition: 0,
+      healthBonus: 0,
+    });
+
+    // 11. Park Challenge Scent Biscuit + Playable Blue Rubber Ball
+    const scentBiscuit = this.createBiscuitMesh();
+    scentBiscuit.scale.setScalar(1.3);
+    scentBiscuit.position.set(-32.5, 0.1, -19.5);
+    this.scene.add(scentBiscuit);
+    this.registerItem({
+      id: 'park_clue_biscuit',
+      label: 'Hidden Gully Treat',
+      category: 'biscuit',
+      area: 'park',
+      mesh: scentBiscuit,
+      pos: new THREE.Vector3(-32.5, 0.1, -19.5),
+      isFood: true,
+      isStealable: false,
+      scentColor: 0x00e676,
+      nutrition: 20,
+      healthBonus: 14,
+    });
+
+    const blueBall = this.createBallMesh(0x1e88e5, 0.21);
+    blueBall.position.set(-24, 0.24, -17);
+    this.scene.add(blueBall);
+    physics.addDynamicProp({
+      id: 'park_blue_ball',
+      mesh: blueBall,
+      x: -24,
+      y: 0.24,
+      z: -17,
+      hx: 0.21,
+      hy: 0.21,
+      hz: 0.21,
+      mass: 0.34,
+      restitution: 0.8,
+      sphereRadius: 0.21,
+      kind: 'ball',
+    });
+    this.registerItem({
+      id: 'park_blue_ball',
+      label: 'Bouncy Blue Ball',
+      category: 'ball',
+      area: 'park',
+      mesh: blueBall,
+      pos: new THREE.Vector3(-24, 0.24, -17),
+      isFood: false,
+      isStealable: false,
+      scentColor: 0x29b6f6,
+      nutrition: 0,
+      healthBonus: 0,
+    });
+
+    // 12. Lost Tiffin Lunchbox on MG Bazaar sidewalk (Chapter 8!)
+    const tiffinMesh = new THREE.Group();
+    const tBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.18, 0.36, 12),
+      new THREE.MeshStandardMaterial({ color: 0xb0bec5, metalness: 0.72, roughness: 0.25 })
+    );
+    const tHandle = new THREE.Mesh(
+      new THREE.TorusGeometry(0.16, 0.025, 6, 12, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0x455a64, metalness: 0.6, roughness: 0.4 })
+    );
+    tHandle.position.y = 0.2;
+    tiffinMesh.add(tBase, tHandle);
+    const ty = getWalkableSurfaceY(3.2, 6.9) + 0.18;
+    tiffinMesh.position.set(3.2, ty, 6.9);
+    this.scene.add(tiffinMesh);
+    this.registerItem({
+      id: 'lost_tiffin',
+      label: 'Warm Paneer Tiffin Box',
+      category: 'tiffin',
+      area: 'main_road',
+      mesh: tiffinMesh,
+      pos: new THREE.Vector3(3.2, ty, 6.9),
+      isFood: false,
+      isStealable: false,
+      scentColor: 0xffa726,
+      nutrition: 0,
+      healthBonus: 0,
+    });
+
+    // 13. Fresh Sabzi Mandi Banana Greens (Chapter 9 Lakshmi Diplomacy) + Market Fish
+    const greensMesh = new THREE.Group();
+    for (let g = 0; g < 3; g++) {
+      const leaf = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.05, 0.24),
+        new THREE.MeshStandardMaterial({ color: 0x43a047, roughness: 0.7 })
+      );
+      leaf.rotation.y = (g - 1) * 0.45;
+      leaf.position.y = g * 0.04;
+      greensMesh.add(leaf);
+    }
+    greensMesh.position.set(20.0, 0.12, 15.6);
+    this.scene.add(greensMesh);
+    this.registerItem({
+      id: 'lakshmi_greens',
+      label: 'Fresh Banana Leaf Greens',
+      category: 'food',
+      area: 'market',
+      mesh: greensMesh,
+      pos: new THREE.Vector3(20.0, 0.12, 15.6),
+      isFood: true,
+      isStealable: false,
+      scentColor: 0x66bb6a,
+      nutrition: 10,
+      healthBonus: 10,
+    });
+
+    const fishModel = await this.assets.instantiate('/assets/models/food/FishBone.glb', 0.34);
+    fishModel.scene.position.set(23.5, 0.16, 15.2);
+    this.scene.add(fishModel.scene);
+    this.registerItem({
+      id: 'market_fish',
+      label: 'Smelly Market Fish',
+      category: 'fish',
+      area: 'market',
+      mesh: fishModel.scene,
+      pos: new THREE.Vector3(23.5, 0.16, 15.2),
+      isFood: true,
+      isStealable: false,
+      scentColor: 0x26c6da,
+      nutrition: 22,
+      healthBonus: 12,
+    });
+  }
+
+  public async spawnRollingTomatoes(origin: THREE.Vector3, physics: PhysicsWorld, count = 4): Promise<void> {
+    for (let i = 0; i < count; i++) {
+      const m = await this.assets.instantiate('/assets/models/food/Tomato.glb', 0.28);
+      const sx = origin.x + (Math.random() - 0.5) * 1.6;
+      const sz = origin.z + (Math.random() - 0.5) * 1.6;
+      const sy = getWalkableSurfaceY(sx, sz) + 0.16;
+      m.scene.position.set(sx, sy, sz);
+      this.scene.add(m.scene);
+      const p = physics.addDynamicProp({
+        id: `tomato_roll_${Date.now()}_${i}`,
+        mesh: m.scene,
+        x: sx,
+        y: sy,
+        z: sz,
+        hx: 0.15,
+        hy: 0.15,
+        hz: 0.15,
+        mass: 0.24,
+        restitution: 0.58,
+        sphereRadius: 0.15,
+        kind: 'produce',
+      });
+      p.body.applyImpulse(
+        {
+          x: (Math.random() - 0.5) * 3.8,
+          y: 1.5,
+          z: (Math.random() - 0.5) * 3.8,
+        },
+        true
+      );
+      this.registerItem({
+        id: `rolling_tomato_${Date.now()}_${i}`,
+        label: 'Runaway Tomato',
+        category: 'tomato',
+        area: 'market',
+        mesh: m.scene,
+        pos: new THREE.Vector3(sx, sy, sz),
+        isFood: true,
+        isStealable: false,
+        scentColor: 0xef5350,
+        nutrition: 12,
+        healthBonus: 8,
+      });
+    }
+  }
+
+  public findNearestSlipperStash(pos: THREE.Vector3, hiddenCount: number): number {
+    for (let i = 0; i < SLIPPER_STASH_SPOTS.length; i++) {
+      if (distXZ(pos.x, pos.z, SLIPPER_STASH_SPOTS[i].x, SLIPPER_STASH_SPOTS[i].z) < 2.6) {
+        return i + hiddenCount * 0;
+      }
+    }
+    return -1;
+  }
+
+  public getContextualActions(params: {
+    pos: THREE.Vector3;
+    nearestItem: WorldItem | null;
+    carriedItem: WorldItem | null;
+    isWet: boolean;
+    nearHuman: boolean;
+    nearDog: boolean;
+    nearCat: boolean;
+    nearSlipperStash: boolean;
+  }): { label: string; action: string }[] {
+    const out: { label: string; action: string }[] = [];
+    if (params.carriedItem) {
+      if (params.carriedItem.category === 'slipper' && params.nearSlipperStash) {
+        out.push({ label: 'Stash Chappal (E)', action: 'interact' });
+      } else if (params.carriedItem.isFood) {
+        out.push({ label: 'Eat / Interact (E)', action: 'interact' });
+      }
+      out.push({ label: 'Drop (X)', action: 'drop' });
+    } else if (params.nearestItem) {
+      const cat = params.nearestItem.category;
+      if (cat === 'water') {
+        out.push({ label: 'Drink Water (E)', action: 'interact' });
+        if (params.isWet) out.push({ label: 'Shake Fur (5)', action: 'shake' });
+      } else if (cat === 'trashcan') {
+        out.push({ label: 'Raid Bin (E)', action: 'interact' });
+      } else if (cat === 'dig_spot' || cat === 'cache') {
+        out.push({ label: 'Dig Up (E / 6)', action: 'interact' });
+      } else if (cat === 'decoy_plate') {
+        out.push({ label: 'Inspect Plate (E)', action: 'interact' });
+      } else {
+        out.push({ label: `${params.nearestItem.isStealable ? 'Steal' : 'Grab'} (E)`, action: 'interact' });
+      }
+      out.push({ label: 'Sniff Scent (Q)', action: 'sniff' });
+    }
+
+    if (params.isWet && out.length < 3) {
+      out.push({ label: 'Shake Fur (5)', action: 'shake' });
+    }
+    if (distXZ(params.pos.x, params.pos.z, MUD_PATCH_POS.x, MUD_PATCH_POS.z) < 2.6 && out.length < 4) {
+      out.push({ label: 'Roll in Mud (3)', action: 'roll' });
+    }
+    if (NAP_SPOTS.some((n) => distXZ(params.pos.x, params.pos.z, n.pos.x, n.pos.z) < 2.6) && out.length < 4) {
+      out.push({ label: 'Take Power Nap (2)', action: 'sleep' });
+    }
+    if (params.nearHuman && out.length < 4) {
+      out.push({ label: 'Beg Cute (1)', action: 'beg' });
+      out.push({ label: 'Sit Pose (7)', action: 'sit' });
+    }
+    if (params.nearDog && out.length < 4) {
+      out.push({ label: 'Play Bow (8)', action: 'play' });
+      out.push({ label: 'Group Howl (R)', action: 'howl' });
+    }
+    if (params.nearCat && out.length < 4) {
+      out.push({ label: 'Sit Calmly (7)', action: 'sit' });
+    }
+    return out.slice(0, 4);
   }
 
   public async raidTrashCan(trashItem: WorldItem): Promise<{ spawnedFood: WorldItem | null }> {
@@ -502,7 +816,8 @@ export class InteractionSystem {
     const model =
       kind === 'chicken' ? '/assets/models/food/ChickenLeg.glb' : '/assets/models/food/Bone.glb';
     const m = await this.assets.instantiate(model, 0.34);
-    m.scene.position.set(x, 0.2, z);
+    const sy = getWalkableSurfaceY(x, z) + 0.18;
+    m.scene.position.set(x, sy, z);
     this.scene.add(m.scene);
     this.registerItem({
       id: `event_food_${Date.now()}`,
@@ -510,7 +825,7 @@ export class InteractionSystem {
       category: kind === 'chicken' ? 'chicken' : 'food',
       area,
       mesh: m.scene,
-      pos: new THREE.Vector3(x, 0.2, z),
+      pos: new THREE.Vector3(x, sy, z),
       isFood: true,
       isStealable: false,
       scentColor: 0xffb300,
@@ -672,6 +987,11 @@ export class InteractionSystem {
             item.category === 'trashcan' ||
             item.category === 'ball' ||
             item.category === 'cache' ||
+            item.category === 'tea_cup' ||
+            item.category === 'biscuit_lid' ||
+            item.category === 'tiffin' ||
+            item.category === 'fish' ||
+            item.category === 'slipper' ||
             item.category === 'dig_spot');
         ring.visible = show;
         if (show) {

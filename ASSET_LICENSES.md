@@ -69,8 +69,8 @@ All 3D `.glb` models in `public/assets/models/` originate from **Quaternius** (`
 | Bicycle Horn | AntumDeluge | https://opengameart.org/content/bicycle-horn | CC0 1.0 | `public/assets/audio/interactions/bike_horn.ogg` | Natural soft horn toot (replaces harsh square synth) |
 | 7 Eating Crunches | StarNinjas | https://opengameart.org/content/7-eating-crunches | CC0 1.0 | `public/assets/audio/interactions/eat_crunch.ogg` | Real crunchy eating food SFX |
 | Dog Grunt | qubodup | https://opengameart.org/content/dog-grunt | CC0 1.0 | `public/assets/audio/animals/dog_grunt.mp3` | Rival dog growl/grunt SFX |
-| Dog Snarl, Grunt, Grumble | qubodup | https://opengameart.org/content/dog-snarl-grunt-grumble | CC0 1.0 | `public/assets/audio/animals/dog_snarl.mp3` | Fight snarl & bite SFX |
-| Dog Growl | bonebrah | https://opengameart.org/content/dog-growl | CC0 1.0 | `public/assets/audio/animals/dog_growl.ogg` | Gang war telegraph growl SFX |
+| Dog Snarl, Grunt, Grumble | qubodup | https://opengameart.org/content/dog-snarl-grunt-grumble | CC0 1.0 | `public/assets/audio/animals/dog_snarl.mp3` | Expressive canine grumble & snarl SFX |
+| Dog Growl | bonebrah | https://opengameart.org/content/dog-growl | CC0 1.0 | `public/assets/audio/animals/dog_growl.ogg` | Mild warning growl SFX |
 | Random Sound Samples (Dog Barking) | HaelDB | https://opengameart.org/content/random-sounds-samples | CC0 1.0 | `public/assets/audio/animals/dog_bark_real.ogg` | Sliced dynamically at runtime into crisp bark bursts |
 | Motor Sound Effect | EZduzziteh | https://opengameart.org/content/motor-sound-effect | CC0 1.0 | `public/assets/audio/interactions/scooter_motor.mp3` | Moving scooter/biker engine sound |
 

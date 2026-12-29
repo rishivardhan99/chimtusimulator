@@ -35,21 +35,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         zIndex: 40,
       }}
     >
-      <div className="warm-card pop-in" style={{ width: '100%', maxWidth: 460, maxHeight: '90vh', overflowY: 'auto', padding: 22 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-          <h2 className="display-font" style={{ margin: 0, fontSize: 26 }}>Settings</h2>
-          <button className="btn-secondary" onClick={onClose} style={{ padding: '6px 10px' }}>
+      <div className="warm-card pop-in" style={{ width: '100%', maxWidth: 460, maxHeight: '90vh', overflowY: 'auto', padding: '16px 20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+          <h2 className="display-font" style={{ margin: 0, fontSize: 24 }}>Settings</h2>
+          <button className="btn-secondary" onClick={onClose} style={{ padding: '5px 9px' }}>
             <X size={18} />
           </button>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <SliderRow
             label={`Master Volume (${Math.round(settings.masterVolume * 100)}%)`}
             value={settings.masterVolume}
             min={0}
             max={1}
-            step={0.05}
+            step={0.01}
             onChange={(v) => update('masterVolume', v)}
           />
           <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13.5, fontWeight: 800 }}>
@@ -67,7 +67,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               value={settings.musicVolume}
               min={0}
               max={1}
-              step={0.05}
+              step={0.01}
               onChange={(v) => update('musicVolume', v)}
             />
           )}
@@ -76,7 +76,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             value={settings.ambientVolume}
             min={0}
             max={1}
-            step={0.05}
+            step={0.01}
             onChange={(v) => update('ambientVolume', v)}
           />
           <SliderRow
@@ -84,7 +84,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             value={settings.sfxVolume}
             min={0}
             max={1}
-            step={0.05}
+            step={0.01}
             onChange={(v) => update('sfxVolume', v)}
           />
           <SliderRow
@@ -92,7 +92,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             value={settings.dialogueVolume}
             min={0}
             max={1}
-            step={0.05}
+            step={0.01}
             onChange={(v) => update('dialogueVolume', v)}
           />
           <SliderRow

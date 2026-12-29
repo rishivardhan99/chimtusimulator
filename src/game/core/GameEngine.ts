@@ -362,6 +362,7 @@ export class GameEngine {
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
 
     this.applyGraphicsQuality(this.settings.graphicsQuality);
+    this.npcs.update(0.016, this.chintu.position);
     this.syncMissionBeacon();
     this.emitHud();
 
@@ -691,6 +692,7 @@ export class GameEngine {
 
     if (this.mode === 'menu') {
       this.chintu.updateMenu(dt);
+      this.npcs.update(dt * 0.4, this.chintu.position);
       this.camRig.updateMenuOrbit(this.camera, this.chintu.position, dt);
       this.world.update(
         dt * 0.4,
